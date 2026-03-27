@@ -1,0 +1,47 @@
+# ============================
+# 1. BUILD STAGE
+# ============================
+FROM golang:1.26.1-alpine3.23 AS build
+
+WORKDIR /src
+
+ENV CGO_ENABLED=0 \
+    GOOS=linux \
+    GOARCH=amd64
+
+COPY go.mod go.sum ./
+RUN go mod download && go mod verify
+
+COPY . .
+
+RUN go build -trimpath \
+    -ldflags="-s -w -extldflags=-static" \
+    -o /out/log-ingester .
+
+# ============================
+# 2. RUNTIME STAGE
+# ============================
+FROM alpine:3.23.3
+
+RUN apk add --no-cache ca-certificates
+
+WORKDIR /opt/app
+
+# Create certs dir
+RUN mkdir -p /certs
+
+# Copy binary
+COPY --from=build /out/log-ingester /usr/local/bin/log-ingester
+
+# CRITICAL: OpenShift compatibility
+# Give group 0 (root group) permissions
+RUN chgrp -R 0 /opt/app /certs /usr/local/bin/log-ingester && \
+    chmod -R g+rwX /opt/app /certs /usr/local/bin/log-ingester
+
+# Optional: safer default
+# Do NOT set USER → let OpenShift assign random UID
+# USER 1001   ❌ avoid this in OpenShift
+
+EXPOSE 8443
+
+ENTRYPOINT ["/usr/local/bin/log-ingester"]

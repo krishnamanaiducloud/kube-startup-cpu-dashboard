@@ -9,34 +9,45 @@ ENV CGO_ENABLED=0 \
     GOOS=linux \
     GOARCH=amd64
 
-# Copy module files first (best practice)
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 
-# Copy the rest
 COPY . .
 
-# Build static binary
-RUN CGO_ENABLED=0 \
-    go build -trimpath -ldflags="-s -w -extldflags=-static" \
+RUN go build -trimpath \
+    -ldflags="-s -w -extldflags=-static" \
     -o /out/log-ingester .
 
 # ============================
-# 2. RUNTIME STAGE
+# 2. PREP STAGE (FOR PERMISSIONS)
 # ============================
-FROM alpine:3.23.3
-
-RUN apk add --no-cache ca-certificates && \
-    addgroup -S appgroup && adduser -S appuser -G appgroup
+FROM alpine:3.23.3 AS prep
 
 WORKDIR /opt/app
 
-# Directory where OpenShift mounts tls.crt/tls.key
-RUN mkdir -p /certs && chown -R appuser:appgroup /certs
+# Create required directories
+RUN mkdir -p /opt/app /certs
 
+# Set OpenShift-compatible permissions
+RUN chgrp -R 0 /opt/app /certs && \
+    chmod -R g+rwX /opt/app /certs
+
+# ============================
+# 3. RUNTIME STAGE (DISTROLESS)
+# ============================
+FROM gcr.io/distroless/static:nonroot
+
+WORKDIR /opt/app
+
+# Copy binary
 COPY --from=build /out/log-ingester /usr/local/bin/log-ingester
 
-USER appuser
+# Copy prepared directories with correct permissions
+COPY --from=prep /opt/app /opt/app
+COPY --from=prep /certs /certs
+
+# Copy certs (for HTTPS calls if needed)
+COPY --from=build /etc/ssl/certs /etc/ssl/certs
 
 EXPOSE 8443
 
