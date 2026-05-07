@@ -1,7 +1,7 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-FROM golang:1.26.1-alpine3.23 AS build
+FROM golang:1.26.3-alpine3.23 AS build
 
 WORKDIR /src
 
@@ -21,7 +21,7 @@ RUN go build -trimpath \
 # ============================
 # 2. PREP STAGE (FOR PERMISSIONS)
 # ============================
-FROM alpine:3.23.3 AS prep
+FROM alpine:3.23.4 AS prep
 
 WORKDIR /opt/app
 
