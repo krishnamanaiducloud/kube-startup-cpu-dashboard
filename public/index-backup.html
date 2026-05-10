@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>EMBARK Startup CPU Boost Dashboard</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon_32x32.png">
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon_64x64.png">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      margin: 0;
+      padding: 0;
+      background: #0f172a;
+      color: #e5e7eb;
+    }
+    header {
+      padding: 16px 24px;
+      background: #020617;
+      border-bottom: 1px solid #1f2937;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    header h1 {
+      font-size: 18px;
+      margin: 0;
+    }
+    .container {
+      padding: 16px 24px 32px;
+    }
+    .filters {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+      align-items: flex-end;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      font-size: 12px;
+    }
+    .field label {
+      margin-bottom: 4px;
+      color: #9ca3af;
+    }
+    .field input,
+    .field select {
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid #374151;
+      background: #020617;
+      color: #e5e7eb;
+      font-size: 13px;
+    }
+    button {
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid #4b5563;
+      background: #111827;
+      color: #e5e7eb;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover {
+      background: #1f2937;
+    }
+    .grid {
+      display: grid;
+      gap: 16px;
+      grid-template-columns: 1fr 2fr;
+      align-items: start;
+    }
+    .card {
+      background: #020617;
+      border-radius: 12px;
+      border: 1px solid #1f2937;
+      padding: 12px 14px;
+    }
+    .card h2 {
+      font-size: 14px;
+      margin: 0 0 8px;
+      color: #e5e7eb;
+    }
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .stat {
+      padding: 8px;
+      border-radius: 10px;
+      background: #020617;
+      border: 1px solid #374151;
+    }
+    .stat-label {
+      font-size: 11px;
+      color: #9ca3af;
+    }
+    .stat-value {
+      font-size: 18px;
+      margin-top: 4px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      padding: 6px 8px;
+      border-bottom: 1px solid #1f2937;
+      text-align: left;
+      white-space: nowrap;
+    }
+    th {
+      background: #020617;
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    tbody tr:nth-child(even) {
+      background: #020617;
+    }
+    tbody tr:nth-child(odd) {
+      background: #020617;
+    }
+    .table-wrapper {
+      max-height: 400px;
+      overflow: auto;
+    }
+    .event-type-increase {
+      color: #22c55e;
+      font-weight: 600;
+    }
+    .event-type-revert {
+      color: #f97316;
+      font-weight: 600;
+    }
+    canvas {
+      width: 100%;
+      height: 220px;
+      background: #020617;
+      border-radius: 8px;
+      border: 1px solid #1f2937;
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1>EMBARK Startup CPU Boost Dashboard</h1>
+  <div style="font-size:12px; color:#9ca3af;">v1.0 • SQLite backend</div>
+</header>
+
+<div class="container">
+  <div class="filters">
+    <div class="field">
+      <label for="range">Time range</label>
+      <select id="range">
+        <option value="5m">Last 5 minutes</option>
+        <option value="15m">Last 15 minutes</option>
+        <option value="1h" selected>Last 1 hour</option>
+        <option value="3h">Last 3 hours</option>
+        <option value="24h">Last 24 hours</option>
+        <option value="3d">Last 3 days</option>
+        <option value="7d">Last 7 days</option>
+        <option value="30d">Last 30 days</option>
+        <option value="90d">Last 90 days</option>
+        <option value="1y">Last 1 year</option>
+        <option value="all">All</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="from">Custom from</label>
+      <input id="from" type="datetime-local">
+    </div>
+
+    <div class="field">
+      <label for="to">Custom to</label>
+      <input id="to" type="datetime-local">
+    </div>
+
+    <div class="field">
+      <label for="namespace">Namespace</label>
+      <input id="namespace" placeholder="e.g. app-monitoring-vishakha">
+    </div>
+
+    <div class="field">
+      <label for="search">Search</label>
+      <input id="search" placeholder="boost / pod / container / event type">
+    </div>
+
+    <div class="field">
+      <button id="apply">Apply</button>
+    </div>
+
+    <div class="field">
+      <button id="exportCsv">Export CSV</button>
+    </div>
+    <div class="field">
+      <button id="exportJson">Export JSON</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Summary</h2>
+      <div class="summary-grid">
+        <div class="stat">
+          <div class="stat-label">Total events</div>
+          <div class="stat-value" id="statTotalEvents">0</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Unique boosts</div>
+          <div class="stat-value" id="statUniqueBoosts">0</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Unique pods</div>
+          <div class="stat-value" id="statUniquePods">0</div>
+        </div>
+      </div>
+      <p style="margin-top:10px; font-size:11px; color:#9ca3af;">
+        This shows how many boost operations happened in the selected time window.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>Boost timeline (events over time)</h2>
+      <canvas id="timeline"></canvas>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px;">
+    <h2>Boost events</h2>
+    <div class="table-wrapper">
+      <table>
+        <thead>
+        <tr>
+          <th>Time</th>
+          <th>Namespace</th>
+          <th>Boost</th>
+          <th>Pod</th>
+          <th>Container</th>
+          <th>Type</th>
+          <th>CPU before (req/lim)</th>
+          <th>CPU after (req/lim)</th>
+        </tr>
+        </thead>
+        <tbody id="eventsBody">
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+  async function fetchJSON(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("Request failed");
+    return res.json();
+  }
+
+  function toLocalTime(iso) {
+    const d = new Date(iso);
+    return d.toLocaleString();
+  }
+
+  function encodeParams(params) {
+    const esc = encodeURIComponent;
+    return Object.keys(params)
+      .filter(k => params[k] !== undefined && params[k] !== null && params[k] !== "")
+      .map(k => esc(k) + "=" + esc(params[k]))
+      .join("&");
+  }
+
+  function getFilters() {
+    const range = document.getElementById("range").value;
+    const from = document.getElementById("from").value;
+    const to = document.getElementById("to").value;
+    const search = document.getElementById("search").value.trim();
+    const ns = document.getElementById("namespace").value.trim();
+
+    return { range, from, to, search, namespace: ns };
+  }
+
+  async function loadData() {
+    const filters = getFilters();
+    const qs = encodeParams(filters);
+
+    // Summary
+    const summary = await fetchJSON("/api/stats/summary?" + qs);
+    document.getElementById("statTotalEvents").innerText = summary.total_events || 0;
+    document.getElementById("statUniqueBoosts").innerText = summary.unique_boosts || 0;
+    document.getElementById("statUniquePods").innerText = summary.unique_pods || 0;
+
+    // Events
+    const events = await fetchJSON("/api/boosts?" + qs);
+    renderTable(events);
+    renderTimeline(events);
+  }
+
+  function renderTable(events) {
+    const tbody = document.getElementById("eventsBody");
+    tbody.innerHTML = "";
+
+    if (!events || events.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 8;
+      td.style.textAlign = "center";
+      td.innerText = "No events in this time range.";
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    for (const ev of events) {
+      const tr = document.createElement("tr");
+
+      const tdTime = document.createElement("td");
+      tdTime.innerText = toLocalTime(ev.timestamp);
+      tr.appendChild(tdTime);
+
+      const tdNs = document.createElement("td");
+      tdNs.innerText = ev.namespace;
+      tr.appendChild(tdNs);
+
+      const tdBoost = document.createElement("td");
+      tdBoost.innerText = ev.boost_name;
+      tr.appendChild(tdBoost);
+
+      const tdPod = document.createElement("td");
+      tdPod.innerText = ev.pod;
+      tr.appendChild(tdPod);
+
+      const tdCont = document.createElement("td");
+      tdCont.innerText = ev.container;
+      tr.appendChild(tdCont);
+
+      const tdType = document.createElement("td");
+      tdType.innerText = ev.event_type;
+      tdType.className =
+        ev.event_type === "increase"
+          ? "event-type-increase"
+          : "event-type-revert";
+      tr.appendChild(tdType);
+
+      const tdBefore = document.createElement("td");
+      tdBefore.innerText =
+        (ev.cpu_requests_before || "-") +
+        " / " +
+        (ev.cpu_limits_before || "-");
+      tr.appendChild(tdBefore);
+
+      const tdAfter = document.createElement("td");
+      tdAfter.innerText =
+        (ev.cpu_requests_after || "-") +
+        " / " +
+        (ev.cpu_limits_after || "-");
+      tr.appendChild(tdAfter);
+
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderTimeline(events) {
+    const canvas = document.getElementById("timeline");
+    const ctx = canvas.getContext("2d");
+    const width = canvas.width;
+    const height = canvas.height;
+
+    ctx.clearRect(0, 0, width, height);
+
+    if (!events || events.length === 0) {
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "12px system-ui";
+      ctx.fillText("No data", 10, 20);
+      return;
+    }
+
+    // sort oldest -> newest
+    const sorted = [...events].sort(
+      (a, b) => new Date(a.timestamp) - new Date(b.timestamp)
+    );
+
+    const times = sorted.map((e) => new Date(e.timestamp).getTime());
+    const minT = Math.min(...times);
+    const maxT = Math.max(...times);
+
+    // bucket into 30 buckets max
+    const numBuckets = Math.min(30, sorted.length);
+    const bucketSize = (maxT - minT || 1) / numBuckets;
+    const buckets = new Array(numBuckets).fill(0);
+
+    for (const t of times) {
+      const idx = Math.min(
+        numBuckets - 1,
+        Math.floor((t - minT) / bucketSize)
+      );
+      buckets[idx]++;
+    }
+
+    const maxCount = Math.max(...buckets);
+
+    // axes
+    ctx.strokeStyle = "#4b5563";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(30, height - 20);
+    ctx.lineTo(width - 10, height - 20); // X
+    ctx.moveTo(30, height - 20);
+    ctx.lineTo(30, 10); // Y
+    ctx.stroke();
+
+    if (maxCount === 0) {
+      ctx.fillStyle = "#9ca3af";
+      ctx.font = "12px system-ui";
+      ctx.fillText("No events after bucketing", 10, 20);
+      return;
+    }
+
+    // line chart
+    const chartWidth = width - 40;
+    const chartHeight = height - 40;
+
+    ctx.strokeStyle = "#22c55e";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+
+    buckets.forEach((count, i) => {
+      const x = 30 + (chartWidth * i) / (numBuckets - 1);
+      const y =
+        height - 20 - (chartHeight * count) / maxCount; // higher count -> higher line
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // label max
+    ctx.fillStyle = "#9ca3af";
+    ctx.font = "10px system-ui";
+    ctx.fillText("0", 5, height - 20);
+    ctx.fillText(String(maxCount), 5, 15);
+  }
+
+  document.getElementById("apply").addEventListener("click", () => {
+    loadData().catch((err) => console.error(err));
+  });
+
+  document.getElementById("exportCsv").addEventListener("click", () => {
+    const filters = getFilters();
+    const qs = encodeParams({ ...filters, format: "csv" });
+    window.location.href = "/api/boosts/export?" + qs;
+  });
+
+  document.getElementById("exportJson").addEventListener("click", () => {
+    const filters = getFilters();
+    const qs = encodeParams({ ...filters, format: "json" });
+    window.open("/api/boosts/export?" + qs, "_blank");
+  });
+
+  // initial load
+  loadData().catch((err) => console.error(err));
+</script>
+<!-- Footer: @Mohankrishna -->
+<div id="mk-footer"
+  style="
+    position: fixed;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 13px;
+    color: #38bdf8; /* neon blue like favicon */
+    opacity: 0.85;
+    text-align: center;
+    font-weight: 600;
+    text-shadow: 0 0 6px rgba(56,189,248,0.7);
+    animation: mkGlow 3s ease-in-out infinite alternate;
+  ">
+  <a href="https://github.com/krishnamanaiducloud" target="_blank" style="
+      color: inherit;
+      text-decoration: none;
+      cursor: pointer;
+    ">
+    © <span id="mk-year"></span> @Mohankrishna Podile
+  </a>
+</div>
+
+<!-- Glow animation -->
+<style>
+@keyframes mkGlow {
+  0%   { opacity: 0.65; text-shadow: 0 0 4px rgba(56,189,248,0.5); }
+  100% { opacity: 1.0; text-shadow: 0 0 12px rgba(56,189,248,1); }
+}
+</style>
+
+<!-- Auto year -->
+<script>
+  document.getElementById("mk-year").innerText = new Date().getFullYear();
+</script>
+</body>
+</html>
+
