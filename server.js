@@ -7,6 +7,7 @@ const fs = require("fs");
 const sqlite3 = require("sqlite3").verbose();
 
 const app = express();
+app.disable("x-powered-by");
 
 // ==== CONFIG ====
 const PORT = process.env.PORT || 8080;
@@ -17,6 +18,7 @@ const RETENTION_INTERVAL_HOURS = parseInt(
   process.env.RETENTION_INTERVAL_HOURS || "6",
   10
 );
+const BASE_PATH = normalizeBasePath(process.env.BASE_PATH || process.env.APP_BASE_PATH || "/");
 
 // Ensure data dir exists
 if (!fs.existsSync(DATA_DIR)) {
@@ -35,25 +37,101 @@ db.serialize(() => {
       pod TEXT,
       container TEXT,
       event_type TEXT, -- "increase" | "revert"
+      event_uid TEXT,
       cpu_requests_before TEXT,
       cpu_limits_before TEXT,
       cpu_requests_after TEXT,
       cpu_limits_after TEXT,
+      source TEXT,
+      pod_uid TEXT,
+      node_name TEXT,
+      owner_kind TEXT,
+      owner_name TEXT,
+      pod_phase TEXT,
+      image TEXT,
+      boost_timestamp TEXT,
+      reason TEXT,
+      raw_event TEXT,
       timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
     );`
   );
+  ensureColumn("event_uid", "TEXT");
+  ensureColumn("source", "TEXT");
+  ensureColumn("pod_uid", "TEXT");
+  ensureColumn("node_name", "TEXT");
+  ensureColumn("owner_kind", "TEXT");
+  ensureColumn("owner_name", "TEXT");
+  ensureColumn("pod_phase", "TEXT");
+  ensureColumn("image", "TEXT");
+  ensureColumn("boost_timestamp", "TEXT");
+  ensureColumn("reason", "TEXT");
+  ensureColumn("raw_event", "TEXT");
   db.run(`CREATE INDEX IF NOT EXISTS idx_boosts_time ON boosts(timestamp);`);
   db.run(
     `CREATE INDEX IF NOT EXISTS idx_boosts_boostname ON boosts(boost_name);`
+  );
+  db.run(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_boosts_event_uid ON boosts(event_uid) WHERE event_uid IS NOT NULL;`
   );
 });
 
 // ==== MIDDLEWARE ====
 app.use(cors());
 app.use(bodyParser.json());
+app.use((req, res, next) => {
+  if (BASE_PATH !== "/" && req.path === BASE_PATH) {
+    return res.redirect(`${BASE_PATH}/`);
+  }
+  if (BASE_PATH !== "/" && req.url.startsWith(`${BASE_PATH}/`)) {
+    req.url = req.url.slice(BASE_PATH.length) || "/";
+  }
+  return next();
+});
 app.use(express.static(path.join(__dirname, "public")));
 
 // ==== HELPERS ====
+function normalizeBasePath(value) {
+  if (!value || value === "/") return "/";
+  return "/" + String(value).trim().replace(/^\/+|\/+$/g, "");
+}
+
+function ensureColumn(name, type) {
+  db.run(`ALTER TABLE boosts ADD COLUMN ${name} ${type}`, (err) => {
+    if (err && !/duplicate column name/i.test(err.message)) {
+      console.error(`DB migration error for column ${name}:`, err);
+    }
+  });
+}
+
+function firstDefined(...values) {
+  return values.find((value) => value !== undefined && value !== null && value !== "");
+}
+
+function normalizeEvent(body) {
+  return {
+    eventUid: firstDefined(body.eventUid, body.event_uid),
+    boostName: firstDefined(body.boostName, body.boost_name, body.boost),
+    namespace: body.namespace,
+    pod: body.pod,
+    container: body.container,
+    eventType: firstDefined(body.eventType, body.event_type),
+    cpuRequestsBefore: firstDefined(body.cpuRequestsBefore, body.cpu_requests_before),
+    cpuLimitsBefore: firstDefined(body.cpuLimitsBefore, body.cpu_limits_before),
+    cpuRequestsAfter: firstDefined(body.cpuRequestsAfter, body.cpu_requests_after),
+    cpuLimitsAfter: firstDefined(body.cpuLimitsAfter, body.cpu_limits_after),
+    source: firstDefined(body.source, "kube-startup-cpu-boost"),
+    podUid: firstDefined(body.podUid, body.pod_uid),
+    nodeName: firstDefined(body.nodeName, body.node_name),
+    ownerKind: firstDefined(body.ownerKind, body.owner_kind),
+    ownerName: firstDefined(body.ownerName, body.owner_name),
+    podPhase: firstDefined(body.podPhase, body.pod_phase),
+    image: body.image,
+    boostTimestamp: firstDefined(body.boostTimestamp, body.boost_timestamp),
+    reason: body.reason,
+    timestamp: body.timestamp
+  };
+}
+
 function parseRange(range) {
   // returns { from: Date|null, to: Date|null }
   const now = new Date();
@@ -98,6 +176,7 @@ function toMillis(cpuStr) {
 // ==== API: ingest events ====
 // You POST from your log parser / sidecar here.
 app.post("/api/boost-events", (req, res) => {
+  const event = normalizeEvent(req.body || {});
   const {
     boostName,
     namespace,
@@ -109,10 +188,13 @@ app.post("/api/boost-events", (req, res) => {
     cpuRequestsAfter,
     cpuLimitsAfter,
     timestamp
-  } = req.body || {};
+  } = event;
 
   if (!boostName || !namespace || !pod || !container || !eventType) {
     return res.status(400).json({ error: "Missing required fields" });
+  }
+  if (!["increase", "revert"].includes(eventType)) {
+    return res.status(400).json({ error: "eventType must be increase or revert" });
   }
 
   const ts = timestamp ? new Date(timestamp) : new Date();
@@ -121,17 +203,20 @@ app.post("/api/boost-events", (req, res) => {
   }
 
   const sql = `
-    INSERT INTO boosts (
-      boost_name, namespace, pod, container, event_type,
+    INSERT OR IGNORE INTO boosts (
+      event_uid, boost_name, namespace, pod, container, event_type,
       cpu_requests_before, cpu_limits_before,
       cpu_requests_after, cpu_limits_after,
+      source, pod_uid, node_name, owner_kind, owner_name, pod_phase, image,
+      boost_timestamp, reason, raw_event,
       timestamp
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `;
 
   db.run(
     sql,
     [
+      event.eventUid || null,
       boostName,
       namespace,
       pod,
@@ -141,6 +226,16 @@ app.post("/api/boost-events", (req, res) => {
       cpuLimitsBefore || null,
       cpuRequestsAfter || null,
       cpuLimitsAfter || null,
+      event.source || null,
+      event.podUid || null,
+      event.nodeName || null,
+      event.ownerKind || null,
+      event.ownerName || null,
+      event.podPhase || null,
+      event.image || null,
+      event.boostTimestamp || null,
+      event.reason || null,
+      JSON.stringify(req.body || {}),
       ts.toISOString()
     ],
     function (err) {
@@ -148,7 +243,7 @@ app.post("/api/boost-events", (req, res) => {
         console.error("DB insert error:", err);
         return res.status(500).json({ error: "DB insert failed" });
       }
-      res.json({ ok: true, id: this.lastID });
+      res.json({ ok: true, id: this.lastID, inserted: this.changes > 0 });
     }
   );
 });
@@ -189,14 +284,15 @@ app.get("/api/boosts", (req, res) => {
 
   if (search) {
     where +=
-      " AND (boost_name LIKE ? OR pod LIKE ? OR container LIKE ? OR event_type LIKE ?)";
+      " AND (boost_name LIKE ? OR pod LIKE ? OR container LIKE ? OR event_type LIKE ? OR source LIKE ? OR reason LIKE ? OR owner_name LIKE ? OR image LIKE ?)";
     const like = `%${search}%`;
-    params.push(like, like, like, like);
+    params.push(like, like, like, like, like, like, like, like);
   }
 
   const sql = `
     SELECT
       id,
+      event_uid,
       boost_name,
       namespace,
       pod,
@@ -206,6 +302,15 @@ app.get("/api/boosts", (req, res) => {
       cpu_limits_before,
       cpu_requests_after,
       cpu_limits_after,
+      source,
+      pod_uid,
+      node_name,
+      owner_kind,
+      owner_name,
+      pod_phase,
+      image,
+      boost_timestamp,
+      reason,
       timestamp
     FROM boosts
     ${where}
@@ -253,7 +358,10 @@ app.get("/api/stats/summary", (req, res) => {
     SELECT
       COUNT(*) AS total_events,
       COUNT(DISTINCT boost_name) AS unique_boosts,
-      COUNT(DISTINCT pod) AS unique_pods
+      COUNT(DISTINCT pod) AS unique_pods,
+      COALESCE(SUM(CASE WHEN event_type = 'increase' THEN 1 ELSE 0 END), 0) AS increase_events,
+      COALESCE(SUM(CASE WHEN event_type = 'revert' THEN 1 ELSE 0 END), 0) AS revert_events,
+      MAX(timestamp) AS latest_event
     FROM boosts
     ${where}
   `;
@@ -263,8 +371,29 @@ app.get("/api/stats/summary", (req, res) => {
       console.error("DB summary error:", err);
       return res.status(500).json({ error: "DB summary failed" });
     }
-    res.json(row || { total_events: 0, unique_boosts: 0, unique_pods: 0 });
+    res.json(row || {
+      total_events: 0,
+      unique_boosts: 0,
+      unique_pods: 0,
+      increase_events: 0,
+      revert_events: 0,
+      latest_event: null
+    });
   });
+});
+
+app.get("/api/meta/namespaces", (req, res) => {
+  db.all(
+    `SELECT DISTINCT namespace FROM boosts WHERE namespace IS NOT NULL ORDER BY namespace ASC`,
+    [],
+    (err, rows) => {
+      if (err) {
+        console.error("DB namespaces error:", err);
+        return res.status(500).json({ error: "DB namespaces failed" });
+      }
+      res.json(rows.map((row) => row.namespace));
+    }
+  );
 });
 
 // ==== API: export ====
@@ -298,13 +427,14 @@ app.get("/api/boosts/export", (req, res) => {
 
   if (search) {
     where +=
-      " AND (boost_name LIKE ? OR pod LIKE ? OR container LIKE ? OR event_type LIKE ?)";
+      " AND (boost_name LIKE ? OR pod LIKE ? OR container LIKE ? OR event_type LIKE ? OR source LIKE ? OR reason LIKE ? OR owner_name LIKE ? OR image LIKE ?)";
     const like = `%${search}%`;
-    params.push(like, like, like, like);
+    params.push(like, like, like, like, like, like, like, like);
   }
 
   const sql = `
     SELECT
+      event_uid,
       boost_name,
       namespace,
       pod,
@@ -314,6 +444,15 @@ app.get("/api/boosts/export", (req, res) => {
       cpu_limits_before,
       cpu_requests_after,
       cpu_limits_after,
+      source,
+      pod_uid,
+      node_name,
+      owner_kind,
+      owner_name,
+      pod_phase,
+      image,
+      boost_timestamp,
+      reason,
       timestamp
     FROM boosts
     ${where}
@@ -339,6 +478,7 @@ app.get("/api/boosts/export", (req, res) => {
     );
 
     const header = [
+      "event_uid",
       "boost_name",
       "namespace",
       "pod",
@@ -348,6 +488,15 @@ app.get("/api/boosts/export", (req, res) => {
       "cpu_limits_before",
       "cpu_requests_after",
       "cpu_limits_after",
+      "source",
+      "pod_uid",
+      "node_name",
+      "owner_kind",
+      "owner_name",
+      "pod_phase",
+      "image",
+      "boost_timestamp",
+      "reason",
       "timestamp"
     ];
 
@@ -355,6 +504,7 @@ app.get("/api/boosts/export", (req, res) => {
     for (const r of rows) {
       lines.push(
         [
+          r.event_uid || "",
           r.boost_name,
           r.namespace,
           r.pod,
@@ -364,6 +514,15 @@ app.get("/api/boosts/export", (req, res) => {
           r.cpu_limits_before || "",
           r.cpu_requests_after || "",
           r.cpu_limits_after || "",
+          r.source || "",
+          r.pod_uid || "",
+          r.node_name || "",
+          r.owner_kind || "",
+          r.owner_name || "",
+          r.pod_phase || "",
+          r.image || "",
+          r.boost_timestamp || "",
+          r.reason || "",
           r.timestamp
         ]
           .map((v) => `"${String(v).replace(/"/g, '""')}"`)
@@ -412,6 +571,6 @@ setInterval(
 
 // ==== START SERVER ====
 app.listen(PORT, () => {
-  console.log(`Startup CPU Boost Dashboard listening on port ${PORT}`);
+  console.log(`Startup CPU Boost Dashboard listening on port ${PORT} basePath=${BASE_PATH}`);
 });
 
