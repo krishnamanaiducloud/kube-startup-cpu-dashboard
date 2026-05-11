@@ -1,47 +1,56 @@
-FROM alpine:3.23 AS deps
+# syntax=docker/dockerfile:1.7
+#
+# Production image: distroless, OpenShift-compatible, no shell, no package manager.
+# Build:
+#   docker build -t startup-cpu-boost-dashboard:distroless .
+
+FROM node:24.15.0-trixie-slim AS deps
 
 WORKDIR /opt/app
 
-RUN apk add --no-cache \
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    ca-certificates \
     g++ \
     make \
-    nodejs \
-    npm \
     python3 \
-    sqlite-dev
+  && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
-RUN npm ci --omit=dev
+RUN npm ci --omit=dev \
+  && npm cache clean --force
 
-FROM alpine:3.23 AS runtime
+FROM node:24.15.0-trixie-slim AS prepare
 
 ENV APP_DIR=/opt/app \
     DATA_DIR=/data \
     NODE_ENV=production \
     PORT=8080
 
-RUN apk add --no-cache \
-    ca-certificates \
-    nodejs \
-    sqlite-libs \
-    tini \
-  && adduser -D -H -u 1001 -G root appuser \
-  && mkdir -p "${APP_DIR}" "${DATA_DIR}" \
-  && chgrp -R 0 "${APP_DIR}" "${DATA_DIR}" \
+WORKDIR ${APP_DIR}
+
+COPY --from=deps /opt/app/node_modules ./node_modules
+COPY package*.json server.js ./
+COPY public ./public
+
+RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
+  && chown -R 1001:0 "${APP_DIR}" "${DATA_DIR}" \
   && chmod -R g=u "${APP_DIR}" "${DATA_DIR}"
+
+FROM gcr.io/distroless/nodejs24-debian13:nonroot AS runtime
+
+ENV APP_DIR=/opt/app \
+    DATA_DIR=/data \
+    NODE_ENV=production \
+    PORT=8080
 
 WORKDIR ${APP_DIR}
 
-COPY --from=deps --chown=1001:0 /opt/app/node_modules ./node_modules
-COPY --chown=1001:0 package*.json server.js ./
-COPY --chown=1001:0 public ./public
+COPY --from=prepare --chown=1001:0 /opt/app /opt/app
+COPY --from=prepare --chown=1001:0 /data /data
 
-USER 1001
+USER 1001:0
 
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/api/stats/summary').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-
-ENTRYPOINT ["/sbin/tini", "--"]
-CMD ["node", "server.js"]
+CMD ["server.js"]
