@@ -1,7 +1,7 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-FROM golang:1.26.3-alpine3.23 AS build
+FROM golang:1.26.4-alpine3.24 AS build
 
 WORKDIR /src
 
@@ -10,7 +10,7 @@ ENV CGO_ENABLED=0 \
     GOARCH=amd64
 
 COPY go.mod go.sum ./
-RUN go mod download && go mod verify
+RUN go mod tidy && go mod download && go mod verify
 
 COPY . .
 
@@ -21,7 +21,7 @@ RUN go build -trimpath \
 # ============================
 # 2. PREP STAGE (FOR PERMISSIONS)
 # ============================
-FROM alpine:3.23.4 AS prep
+FROM alpine:3.24.1 AS prep
 
 WORKDIR /opt/app
 
