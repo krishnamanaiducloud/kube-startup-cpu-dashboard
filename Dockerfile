@@ -1,7 +1,10 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-FROM golang:1.26.4-alpine3.24 AS build
+ARG GO_IMAGE=golang:1.26.4-alpine3.24
+ARG ALPINE_IMAGE=alpine:3.24.1
+
+FROM ${GO_IMAGE} AS build
 
 WORKDIR /src
 
@@ -21,7 +24,7 @@ RUN go build -trimpath \
 # ============================
 # 2. PREP STAGE (FOR PERMISSIONS)
 # ============================
-FROM alpine:3.24.1 AS prep
+FROM ${ALPINE_IMAGE} AS prep
 
 WORKDIR /opt/app
 
@@ -35,7 +38,7 @@ RUN chgrp -R 0 /opt/app /certs && \
 # ============================
 # 3. RUNTIME STAGE (DISTROLESS)
 # ============================
-FROM gcr.io/distroless/static:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot
 
 WORKDIR /opt/app
 
