@@ -1,5 +1,7 @@
 const state = {
   events: [],
+  timelineHits: [],
+  timelineSelection: null,
   timer: null,
   resizeTimer: null
 };
@@ -81,6 +83,20 @@ function chartTime(value) {
     hour: "2-digit",
     minute: "2-digit"
   });
+}
+
+function sortNewestFirst(events) {
+  return [...events].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+}
+
+function plural(value, word) {
+  return `${number(value)} ${word}${value === 1 ? "" : "s"}`;
+}
+
+function describeTimelineHit(hit) {
+  const type = hit.type === "revert" ? "revert" : "increase";
+  const label = type === "revert" ? "Revert" : "Increase";
+  return `${label}: ${plural(hit.events.length, "event")} from ${chartTime(hit.bucketStart)} to ${chartTime(hit.bucketEnd)}`;
 }
 
 function setSummary(summary) {
@@ -220,6 +236,7 @@ function renderTimeline(events) {
 
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
+  state.timelineHits = [];
 
   const colors = {
     axis: cssColor("--line-strong", "#c5cfdd"),
@@ -253,6 +270,7 @@ function renderTimeline(events) {
     .sort((a, b) => a._time - b._time);
 
   if (!sorted.length) {
+    state.timelineSelection = null;
     drawEmptyTimeline(ctx, width, height, padding, chartWidth, chartHeight, colors);
     return;
   }
@@ -261,12 +279,27 @@ function renderTimeline(events) {
   const maxTime = Math.max(...sorted.map((event) => event._time));
   const buckets = Math.max(8, Math.min(34, Math.round(chartWidth / 38)));
   const bucketSize = Math.max(1, (maxTime - minTime || 1) / buckets);
-  const series = Array.from({ length: buckets }, () => ({ increase: 0, revert: 0 }));
+  const series = Array.from({ length: buckets }, (_, index) => {
+    const bucketStart = minTime + index * bucketSize;
+    return {
+      increase: 0,
+      revert: 0,
+      increaseEvents: [],
+      revertEvents: [],
+      bucketStart,
+      bucketEnd: Math.min(maxTime, bucketStart + bucketSize)
+    };
+  });
 
   sorted.forEach((event) => {
     const index = Math.min(buckets - 1, Math.floor((event._time - minTime) / bucketSize));
-    if (eventType(event) === "revert") series[index].revert += 1;
-    else series[index].increase += 1;
+    if (eventType(event) === "revert") {
+      series[index].revert += 1;
+      series[index].revertEvents.push(event);
+    } else {
+      series[index].increase += 1;
+      series[index].increaseEvents.push(event);
+    }
   });
 
   const maxValue = Math.max(1, ...series.map((point) => point.increase + point.revert));
@@ -287,22 +320,51 @@ function renderTimeline(events) {
 
   const slot = chartWidth / buckets;
   const barWidth = Math.max(6, Math.min(22, slot * 0.58));
+  const hitPadding = 5;
 
   series.forEach((point, index) => {
     const x = padding.left + index * slot + (slot - barWidth) / 2;
-    const increaseHeight = (point.increase / maxValue) * chartHeight;
-    const revertHeight = (point.revert / maxValue) * chartHeight;
+    const increaseHeight = point.increase > 0 ? Math.max(3, (point.increase / maxValue) * chartHeight) : 0;
+    const revertHeight = point.revert > 0 ? Math.max(3, (point.revert / maxValue) * chartHeight) : 0;
 
     if (increaseHeight > 0) {
+      const segment = {
+        index,
+        type: "increase",
+        count: point.increase,
+        events: point.increaseEvents,
+        bucketStart: point.bucketStart,
+        bucketEnd: point.bucketEnd,
+        x,
+        y: baseY - increaseHeight,
+        width: barWidth,
+        height: increaseHeight
+      };
       ctx.fillStyle = colors.increase;
-      roundedRect(ctx, x, baseY - increaseHeight, barWidth, increaseHeight, 4);
+      roundedRect(ctx, segment.x, segment.y, segment.width, segment.height, 4);
       ctx.fill();
+      drawSelectedSegment(ctx, segment, colors);
+      state.timelineHits.push(toTimelineHit(segment, hitPadding));
     }
 
     if (revertHeight > 0) {
+      const segment = {
+        index,
+        type: "revert",
+        count: point.revert,
+        events: point.revertEvents,
+        bucketStart: point.bucketStart,
+        bucketEnd: point.bucketEnd,
+        x,
+        y: baseY - increaseHeight - revertHeight,
+        width: barWidth,
+        height: revertHeight
+      };
       ctx.fillStyle = colors.revert;
-      roundedRect(ctx, x, baseY - increaseHeight - revertHeight, barWidth, revertHeight, 4);
+      roundedRect(ctx, segment.x, segment.y, segment.width, segment.height, 4);
       ctx.fill();
+      drawSelectedSegment(ctx, segment, colors);
+      state.timelineHits.push(toTimelineHit(segment, hitPadding));
     }
   });
 
@@ -321,6 +383,77 @@ function renderTimeline(events) {
   ctx.fillText("Events", padding.left, 8);
 }
 
+function toTimelineHit(segment, padding) {
+  return {
+    ...segment,
+    hitX: segment.x - padding,
+    hitY: segment.y - padding,
+    hitWidth: segment.width + padding * 2,
+    hitHeight: segment.height + padding * 2
+  };
+}
+
+function timelineSelectionMatches(segment) {
+  const selection = state.timelineSelection;
+  return Boolean(
+    selection
+      && selection.type === segment.type
+      && selection.bucketStart === segment.bucketStart
+      && selection.bucketEnd === segment.bucketEnd
+  );
+}
+
+function drawSelectedSegment(ctx, segment, colors) {
+  if (!timelineSelectionMatches(segment)) return;
+
+  ctx.save();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = colors.strong;
+  roundedRect(ctx, segment.x - 2, segment.y - 2, segment.width + 4, segment.height + 4, 6);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function canvasPoint(event, canvas) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: event.clientX - rect.left,
+    y: event.clientY - rect.top
+  };
+}
+
+function findTimelineHit(event) {
+  const point = canvasPoint(event, event.currentTarget);
+  return [...state.timelineHits].reverse().find((hit) => (
+    point.x >= hit.hitX
+      && point.x <= hit.hitX + hit.hitWidth
+      && point.y >= hit.hitY
+      && point.y <= hit.hitY + hit.hitHeight
+  ));
+}
+
+function showTimelineSelection(hit) {
+  if (!hit) {
+    state.timelineSelection = null;
+    renderTable(state.events);
+    renderInsights(state.events);
+    renderTimeline(state.events);
+    return;
+  }
+
+  state.timelineSelection = {
+    type: hit.type,
+    bucketStart: hit.bucketStart,
+    bucketEnd: hit.bucketEnd
+  };
+
+  const selectedEvents = sortNewestFirst(hit.events);
+  renderTable(selectedEvents);
+  renderInsights(selectedEvents);
+  renderTimeline(state.events);
+  document.getElementById("events")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
 async function loadData() {
   const query = encodeParams(getFilters());
   const [summary, events, namespaces] = await Promise.all([
@@ -330,6 +463,7 @@ async function loadData() {
   ]);
 
   state.events = events;
+  state.timelineSelection = null;
   setSummary(summary);
   setNamespaces(namespaces);
   renderTable(events);
@@ -359,6 +493,19 @@ document.getElementById("exportCsv").addEventListener("click", () => exportData(
 document.getElementById("exportJson").addEventListener("click", () => exportData("json"));
 
 const timelineCanvas = document.getElementById("timeline");
+timelineCanvas.addEventListener("click", (event) => {
+  showTimelineSelection(findTimelineHit(event));
+});
+timelineCanvas.addEventListener("mousemove", (event) => {
+  const hit = findTimelineHit(event);
+  timelineCanvas.style.cursor = hit ? "pointer" : "default";
+  timelineCanvas.title = hit ? describeTimelineHit(hit) : "";
+});
+timelineCanvas.addEventListener("mouseleave", () => {
+  timelineCanvas.style.cursor = "default";
+  timelineCanvas.title = "";
+});
+
 if ("ResizeObserver" in window) {
   const observer = new ResizeObserver(scheduleTimelineRender);
   observer.observe(timelineCanvas.parentElement || timelineCanvas);
