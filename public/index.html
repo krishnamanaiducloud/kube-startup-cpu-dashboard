@@ -85,19 +85,19 @@
       </section>
 
       <section class="metrics-grid" id="overview" aria-label="Summary">
-        <article class="metric-card">
+        <article class="metric-card metric-total">
           <span>Total events</span>
           <strong id="statTotalEvents">0</strong>
         </article>
-        <article class="metric-card">
+        <article class="metric-card metric-increase">
           <span>Boost increases</span>
           <strong id="statIncreases">0</strong>
         </article>
-        <article class="metric-card">
+        <article class="metric-card metric-revert">
           <span>Reverts</span>
           <strong id="statReverts">0</strong>
         </article>
-        <article class="metric-card">
+        <article class="metric-card metric-pods">
           <span>Unique pods</span>
           <strong id="statUniquePods">0</strong>
         </article>
@@ -112,7 +112,13 @@
             </div>
             <span class="badge" id="statUniqueBoosts">0 boosts</span>
           </div>
-          <canvas id="timeline" width="980" height="260"></canvas>
+          <div class="chart-frame">
+            <canvas id="timeline" aria-label="Event timeline chart"></canvas>
+          </div>
+          <div class="chart-legend" aria-hidden="true">
+            <span><i class="legend-dot increase"></i>Increase</span>
+            <span><i class="legend-dot revert"></i>Revert</span>
+          </div>
         </article>
 
         <article class="panel insight-panel">

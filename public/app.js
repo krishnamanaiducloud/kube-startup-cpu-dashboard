@@ -1,6 +1,7 @@
 const state = {
   events: [],
-  timer: null
+  timer: null,
+  resizeTimer: null
 };
 
 function apiUrl(path) {
@@ -48,6 +49,40 @@ function text(value, fallback = "-") {
   return value === undefined || value === null || value === "" ? fallback : String(value);
 }
 
+function cssColor(name, fallback) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
+function eventType(event) {
+  return text(event.event_type).toLowerCase();
+}
+
+function roundedRect(ctx, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + width - r, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + r);
+  ctx.lineTo(x + width, y + height - r);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  ctx.lineTo(x + r, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function chartTime(value) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
 function setSummary(summary) {
   document.getElementById("statTotalEvents").textContent = number(summary.total_events);
   document.getElementById("statIncreases").textContent = number(summary.increase_events);
@@ -87,7 +122,7 @@ function renderTable(events) {
 
   const rows = events.map((event) => {
     const row = document.createElement("tr");
-    const type = text(event.event_type).toLowerCase();
+    const type = eventType(event);
     const cells = [
       localTime(event.timestamp),
       text(event.namespace),
@@ -144,72 +179,146 @@ function renderInsights(events) {
     const title = document.createElement("strong");
     title.textContent = `${text(event.event_type)}: ${text(event.container)} in ${text(event.namespace)}`;
     const detail = document.createElement("span");
-    detail.textContent = `${text(event.pod)} • ${localTime(event.timestamp)}`;
+    detail.textContent = `${text(event.pod)} - ${localTime(event.timestamp)}`;
     item.append(title, detail);
     return item;
   }));
 }
 
+function drawEmptyTimeline(ctx, width, height, padding, chartWidth, chartHeight, colors) {
+  for (let i = 1; i <= 3; i += 1) {
+    const y = padding.top + (chartHeight / 4) * i;
+    ctx.strokeStyle = colors.grid;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(width - padding.right, y);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = colors.text;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = "14px Inter, system-ui, sans-serif";
+  ctx.fillText("No events in this time window", padding.left + chartWidth / 2, padding.top + chartHeight / 2);
+}
+
 function renderTimeline(events) {
   const canvas = document.getElementById("timeline");
   const ctx = canvas.getContext("2d");
-  const width = canvas.width;
-  const height = canvas.height;
+  const host = canvas.parentElement || canvas;
+  const rect = host.getBoundingClientRect();
+  const width = Math.max(1, Math.floor(rect.width || 980));
+  const height = Math.max(1, Math.floor(rect.height || 320));
+  const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  const pixelWidth = Math.round(width * ratio);
+  const pixelHeight = Math.round(height * ratio);
+
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
-  const padding = { top: 28, right: 24, bottom: 34, left: 44 };
-  const chartWidth = width - padding.left - padding.right;
-  const chartHeight = height - padding.top - padding.bottom;
+  const colors = {
+    axis: cssColor("--line-strong", "#c5cfdd"),
+    grid: cssColor("--line", "#d7dee8"),
+    text: cssColor("--muted", "#667085"),
+    strong: cssColor("--text", "#182132"),
+    increase: cssColor("--increase", "#0f9f6e"),
+    revert: cssColor("--revert", "#d97706")
+  };
+  const padding = { top: 24, right: 24, bottom: 46, left: 52 };
+  const chartWidth = Math.max(1, width - padding.left - padding.right);
+  const chartHeight = Math.max(1, height - padding.top - padding.bottom);
+  const baseY = height - padding.bottom;
 
-  ctx.strokeStyle = "#d6e1f0";
+  ctx.strokeStyle = colors.axis;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(padding.left, padding.top);
-  ctx.lineTo(padding.left, height - padding.bottom);
-  ctx.lineTo(width - padding.right, height - padding.bottom);
+  ctx.lineTo(padding.left, baseY);
+  ctx.lineTo(width - padding.right, baseY);
   ctx.stroke();
 
-  if (!events.length) {
-    ctx.fillStyle = "#657184";
-    ctx.font = "15px system-ui";
-    ctx.fillText("No events in this time window", padding.left + 12, padding.top + 28);
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.fillStyle = colors.text;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+
+  const sorted = events
+    .map((event) => ({ ...event, _time: new Date(event.timestamp).getTime() }))
+    .filter((event) => !Number.isNaN(event._time))
+    .sort((a, b) => a._time - b._time);
+
+  if (!sorted.length) {
+    drawEmptyTimeline(ctx, width, height, padding, chartWidth, chartHeight, colors);
     return;
   }
 
-  const sorted = [...events].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-  const times = sorted.map((event) => new Date(event.timestamp).getTime());
-  const minTime = Math.min(...times);
-  const maxTime = Math.max(...times);
-  const buckets = Math.max(8, Math.min(36, sorted.length));
+  const minTime = Math.min(...sorted.map((event) => event._time));
+  const maxTime = Math.max(...sorted.map((event) => event._time));
+  const buckets = Math.max(8, Math.min(34, Math.round(chartWidth / 38)));
   const bucketSize = Math.max(1, (maxTime - minTime || 1) / buckets);
   const series = Array.from({ length: buckets }, () => ({ increase: 0, revert: 0 }));
 
   sorted.forEach((event) => {
-    const index = Math.min(buckets - 1, Math.floor((new Date(event.timestamp).getTime() - minTime) / bucketSize));
-    if (event.event_type === "revert") series[index].revert += 1;
+    const index = Math.min(buckets - 1, Math.floor((event._time - minTime) / bucketSize));
+    if (eventType(event) === "revert") series[index].revert += 1;
     else series[index].increase += 1;
   });
 
   const maxValue = Math.max(1, ...series.map((point) => point.increase + point.revert));
-  const barGap = 5;
-  const barWidth = Math.max(8, chartWidth / buckets - barGap);
+
+  for (let i = 0; i <= 4; i += 1) {
+    const y = padding.top + (chartHeight / 4) * i;
+    const value = Math.round(maxValue - (maxValue / 4) * i);
+    ctx.strokeStyle = i === 4 ? colors.axis : colors.grid;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(width - padding.right, y);
+    ctx.stroke();
+
+    ctx.fillStyle = colors.text;
+    ctx.textAlign = "right";
+    ctx.fillText(String(value), padding.left - 10, y);
+  }
+
+  const slot = chartWidth / buckets;
+  const barWidth = Math.max(6, Math.min(22, slot * 0.58));
 
   series.forEach((point, index) => {
-    const x = padding.left + index * (chartWidth / buckets) + barGap / 2;
+    const x = padding.left + index * slot + (slot - barWidth) / 2;
     const increaseHeight = (point.increase / maxValue) * chartHeight;
     const revertHeight = (point.revert / maxValue) * chartHeight;
-    const baseY = height - padding.bottom;
 
-    ctx.fillStyle = "#0f6bff";
-    ctx.fillRect(x, baseY - increaseHeight, barWidth, increaseHeight);
-    ctx.fillStyle = "#bc5c00";
-    ctx.fillRect(x, baseY - increaseHeight - revertHeight, barWidth, revertHeight);
+    if (increaseHeight > 0) {
+      ctx.fillStyle = colors.increase;
+      roundedRect(ctx, x, baseY - increaseHeight, barWidth, increaseHeight, 4);
+      ctx.fill();
+    }
+
+    if (revertHeight > 0) {
+      ctx.fillStyle = colors.revert;
+      roundedRect(ctx, x, baseY - increaseHeight - revertHeight, barWidth, revertHeight, 4);
+      ctx.fill();
+    }
   });
 
-  ctx.fillStyle = "#657184";
-  ctx.font = "12px system-ui";
-  ctx.fillText(String(maxValue), 10, padding.top + 4);
-  ctx.fillText("0", 28, height - padding.bottom + 4);
+  ctx.fillStyle = colors.text;
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  ctx.fillText(chartTime(minTime), padding.left, baseY + 14);
+  ctx.textAlign = "right";
+  ctx.fillText(chartTime(maxTime), width - padding.right, baseY + 14);
+
+  ctx.fillStyle = colors.strong;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.fillText("Events", padding.left, 8);
 }
 
 async function loadData() {
@@ -233,6 +342,11 @@ function exportData(format) {
   window.location.href = apiUrl(`api/boosts/export?${query}`);
 }
 
+function scheduleTimelineRender() {
+  clearTimeout(state.resizeTimer);
+  state.resizeTimer = setTimeout(() => renderTimeline(state.events), 80);
+}
+
 ["range", "namespace", "search", "from", "to"].forEach((id) => {
   document.getElementById(id).addEventListener("change", () => loadData().catch(console.error));
 });
@@ -244,8 +358,17 @@ document.getElementById("refresh").addEventListener("click", () => loadData().ca
 document.getElementById("exportCsv").addEventListener("click", () => exportData("csv"));
 document.getElementById("exportJson").addEventListener("click", () => exportData("json"));
 
+const timelineCanvas = document.getElementById("timeline");
+if ("ResizeObserver" in window) {
+  const observer = new ResizeObserver(scheduleTimelineRender);
+  observer.observe(timelineCanvas.parentElement || timelineCanvas);
+} else {
+  window.addEventListener("resize", scheduleTimelineRender);
+}
+
 loadData().catch((error) => {
   console.error(error);
   renderTable([]);
   renderInsights([]);
+  renderTimeline([]);
 });

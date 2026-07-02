@@ -1,26 +1,25 @@
 # syntax=docker/dockerfile:1.7
 #
-# Production image: distroless, OpenShift-compatible, no shell, no package manager.
+# Production image: Alpine, OpenShift-compatible, npm/yarn removed from runtime.
 # Build:
-#   docker build -t startup-cpu-boost-dashboard:distroless .
+#   docker build -t startup-cpu-boost-dashboard:prod .
 
-FROM node:24.15.0-trixie-slim AS deps
+ARG NODE_IMAGE=node:24.18.0-alpine3.24
+
+FROM ${NODE_IMAGE} AS deps
 
 WORKDIR /opt/app
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends \
+RUN apk upgrade --no-cache \
+  && apk add --no-cache \
     ca-certificates \
     g++ \
     make \
-    python3 \
-  && rm -rf /var/lib/apt/lists/*
+    python3
 
 COPY package*.json ./
 RUN npm ci --omit=dev \
   && npm cache clean --force
-
-FROM node:24.15.0-trixie-slim AS prepare
 
 ENV APP_DIR=/opt/app \
     DATA_DIR=/data \
@@ -29,7 +28,6 @@ ENV APP_DIR=/opt/app \
 
 WORKDIR ${APP_DIR}
 
-COPY --from=deps /opt/app/node_modules ./node_modules
 COPY package*.json server.js ./
 COPY public ./public
 
@@ -37,20 +35,37 @@ RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
   && chown -R 1001:0 "${APP_DIR}" "${DATA_DIR}" \
   && chmod -R g=u "${APP_DIR}" "${DATA_DIR}"
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot AS runtime
+FROM ${NODE_IMAGE} AS runtime
 
 ENV APP_DIR=/opt/app \
     DATA_DIR=/data \
     NODE_ENV=production \
     PORT=8080
 
+RUN apk upgrade --no-cache \
+  && apk add --no-cache ca-certificates \
+  && rm -rf \
+    /opt/yarn \
+    /usr/local/lib/node_modules/npm \
+    /usr/local/lib/node_modules/corepack \
+    /usr/local/bin/npm \
+    /usr/local/bin/npx \
+    /usr/local/bin/corepack \
+    /usr/local/bin/yarn \
+    /usr/local/bin/yarnpkg \
+  && addgroup -g 1001 appuser \
+  && adduser -D -u 1001 -G appuser appuser \
+  && adduser appuser root
+
 WORKDIR ${APP_DIR}
 
-COPY --from=prepare --chown=1001:0 /opt/app /opt/app
-COPY --from=prepare --chown=1001:0 /data /data
+COPY --from=deps --chown=1001:0 /opt/app/node_modules ./node_modules
+COPY --from=deps --chown=1001:0 /opt/app/server.js ./
+COPY --from=deps --chown=1001:0 /opt/app/public ./public
+COPY --from=deps --chown=1001:0 /data /data
 
 USER 1001:0
 
 EXPOSE 8080
 
-CMD ["server.js"]
+CMD ["node", "server.js"]
