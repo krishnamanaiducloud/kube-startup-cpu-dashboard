@@ -3,81 +3,49 @@ const express = require("express");
 const bodyParser = require("body-parser");
 const cors = require("cors");
 const path = require("path");
-const fs = require("fs");
-const sqlite3 = require("sqlite3").verbose();
+
+const { createDatabase, positiveInteger } = require("./db");
 
 const app = express();
 app.disable("x-powered-by");
 
 // ==== CONFIG ====
 const PORT = process.env.PORT || 8080;
-const DATA_DIR = process.env.DATA_DIR || "/data";
-const DB_PATH = path.join(DATA_DIR, "boost-metrics.db");
 const RETENTION_DAYS = parseInt(process.env.RETENTION_DAYS || "30", 10);
-const RETENTION_INTERVAL_HOURS = parseInt(
-  process.env.RETENTION_INTERVAL_HOURS || "6",
-  10
+const RETENTION_INTERVAL_HOURS = positiveInteger(
+  process.env.RETENTION_INTERVAL_HOURS,
+  6
 );
 const BASE_PATH = normalizeBasePath(process.env.BASE_PATH || process.env.APP_BASE_PATH || "/");
+const JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT || "64kb";
+const MAX_EXPORT_ROWS = positiveInteger(process.env.MAX_EXPORT_ROWS, 10000);
+const CORS_ORIGINS = String(process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-// Ensure data dir exists
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-// ==== DB INIT ====
-const db = new sqlite3.Database(DB_PATH);
-
-db.serialize(() => {
-  db.run(
-    `CREATE TABLE IF NOT EXISTS boosts (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      boost_name TEXT,
-      namespace TEXT,
-      pod TEXT,
-      container TEXT,
-      event_type TEXT, -- "increase" | "revert"
-      event_uid TEXT,
-      cpu_requests_before TEXT,
-      cpu_limits_before TEXT,
-      cpu_requests_after TEXT,
-      cpu_limits_after TEXT,
-      source TEXT,
-      pod_uid TEXT,
-      node_name TEXT,
-      owner_kind TEXT,
-      owner_name TEXT,
-      pod_phase TEXT,
-      image TEXT,
-      boost_timestamp TEXT,
-      reason TEXT,
-      raw_event TEXT,
-      timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-    );`
-  );
-  ensureColumn("event_uid", "TEXT");
-  ensureColumn("source", "TEXT");
-  ensureColumn("pod_uid", "TEXT");
-  ensureColumn("node_name", "TEXT");
-  ensureColumn("owner_kind", "TEXT");
-  ensureColumn("owner_name", "TEXT");
-  ensureColumn("pod_phase", "TEXT");
-  ensureColumn("image", "TEXT");
-  ensureColumn("boost_timestamp", "TEXT");
-  ensureColumn("reason", "TEXT");
-  ensureColumn("raw_event", "TEXT");
-  db.run(`CREATE INDEX IF NOT EXISTS idx_boosts_time ON boosts(timestamp);`);
-  db.run(
-    `CREATE INDEX IF NOT EXISTS idx_boosts_boostname ON boosts(boost_name);`
-  );
-  db.run(
-    `CREATE UNIQUE INDEX IF NOT EXISTS idx_boosts_event_uid ON boosts(event_uid) WHERE event_uid IS NOT NULL;`
-  );
-});
+let db;
+let server;
+let retentionTimer;
+let retentionPromise = Promise.resolve();
+let shuttingDown = false;
+let startPromise;
+let stopPromise;
 
 // ==== MIDDLEWARE ====
-app.use(cors());
-app.use(bodyParser.json());
+if (CORS_ORIGINS.length > 0) {
+  app.use(cors({ origin: CORS_ORIGINS }));
+}
+app.use(bodyParser.json({ limit: JSON_BODY_LIMIT }));
+app.use((error, req, res, next) => {
+  if (error && error.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request body too large" });
+  }
+  if (error && error.type === "entity.parse.failed") {
+    return res.status(400).json({ error: "Invalid JSON body" });
+  }
+  return next(error);
+});
 app.use((req, res, next) => {
   if (BASE_PATH !== "/" && req.path === BASE_PATH) {
     return res.redirect(`${BASE_PATH}/`);
@@ -93,14 +61,6 @@ app.use(express.static(path.join(__dirname, "public")));
 function normalizeBasePath(value) {
   if (!value || value === "/") return "/";
   return "/" + String(value).trim().replace(/^\/+|\/+$/g, "");
-}
-
-function ensureColumn(name, type) {
-  db.run(`ALTER TABLE boosts ADD COLUMN ${name} ${type}`, (err) => {
-    if (err && !/duplicate column name/i.test(err.message)) {
-      console.error(`DB migration error for column ${name}:`, err);
-    }
-  });
 }
 
 function firstDefined(...values) {
@@ -173,9 +133,40 @@ function toMillis(cpuStr) {
   return v * 1000;
 }
 
+function csvCell(value) {
+  let text = value === undefined || value === null ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = `'${text}`;
+  }
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+// ==== HEALTH ====
+// Liveness is process-only so a full volume does not cause a restart loop.
+app.get("/health/live", (req, res) => {
+  res.json({ ok: true });
+});
+
+// Readiness is intentionally cheap; the summary endpoint scans stored data.
+app.get("/health/ready", async (req, res) => {
+  if (shuttingDown) {
+    return res.status(503).json({ ok: false, error: "Shutting down" });
+  }
+
+  try {
+    if (!(await db.isReady())) {
+      return res.status(503).json({ ok: false, error: "Database not ready" });
+    }
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error("DB readiness error:", error);
+    return res.status(503).json({ ok: false, error: "Database not ready" });
+  }
+});
+
 // ==== API: ingest events ====
 // You POST from your log parser / sidecar here.
-app.post("/api/boost-events", (req, res) => {
+app.post("/api/boost-events", async (req, res) => {
   const event = normalizeEvent(req.body || {});
   const {
     boostName,
@@ -202,20 +193,8 @@ app.post("/api/boost-events", (req, res) => {
     return res.status(400).json({ error: "Invalid timestamp" });
   }
 
-  const sql = `
-    INSERT OR IGNORE INTO boosts (
-      event_uid, boost_name, namespace, pod, container, event_type,
-      cpu_requests_before, cpu_limits_before,
-      cpu_requests_after, cpu_limits_after,
-      source, pod_uid, node_name, owner_kind, owner_name, pod_phase, image,
-      boost_timestamp, reason, raw_event,
-      timestamp
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `;
-
-  db.run(
-    sql,
-    [
+  try {
+    const result = await db.insertEvent([
       event.eventUid || null,
       boostName,
       namespace,
@@ -237,19 +216,20 @@ app.post("/api/boost-events", (req, res) => {
       event.reason || null,
       JSON.stringify(req.body || {}),
       ts.toISOString()
-    ],
-    function (err) {
-      if (err) {
-        console.error("DB insert error:", err);
-        return res.status(500).json({ error: "DB insert failed" });
-      }
-      res.json({ ok: true, id: this.lastID, inserted: this.changes > 0 });
-    }
-  );
+    ]);
+    return res.json({
+      ok: true,
+      id: result.lastID,
+      inserted: result.changes > 0
+    });
+  } catch (error) {
+    console.error("DB insert error:", error);
+    return res.status(500).json({ error: "DB insert failed" });
+  }
 });
 
 // ==== API: list events (with filters, search, time range) ====
-app.get("/api/boosts", (req, res) => {
+app.get("/api/boosts", async (req, res) => {
   const {
     range, // e.g. 5m, 1h, 3d
     from: fromStr,
@@ -283,10 +263,12 @@ app.get("/api/boosts", (req, res) => {
   }
 
   if (search) {
-    where +=
-      " AND (boost_name LIKE ? OR pod LIKE ? OR container LIKE ? OR event_type LIKE ? OR source LIKE ? OR reason LIKE ? OR owner_name LIKE ? OR image LIKE ?)";
-    const like = `%${search}%`;
-    params.push(like, like, like, like, like, like, like, like);
+    const like = db.dialect === "postgres" ? "ILIKE" : "LIKE";
+    where += ` AND (boost_name ${like} ? OR pod ${like} ? OR container ${like} ? ` +
+      `OR event_type ${like} ? OR source ${like} ? OR reason ${like} ? ` +
+      `OR owner_name ${like} ? OR image ${like} ?)`;
+    const pattern = `%${search}%`;
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
   }
 
   const sql = `
@@ -318,17 +300,16 @@ app.get("/api/boosts", (req, res) => {
     LIMIT 1000
   `;
 
-  db.all(sql, params, (err, rows) => {
-    if (err) {
-      console.error("DB select error:", err);
-      return res.status(500).json({ error: "DB select failed" });
-    }
-    res.json(rows);
-  });
+  try {
+    return res.json(await db.all(sql, params));
+  } catch (error) {
+    console.error("DB select error:", error);
+    return res.status(500).json({ error: "DB select failed" });
+  }
 });
 
 // ==== API: summary stats ====
-app.get("/api/stats/summary", (req, res) => {
+app.get("/api/stats/summary", async (req, res) => {
   const { range, from: fromStr, to: toStr, namespace } = req.query;
 
   let { from, to } = parseRange(range);
@@ -366,12 +347,9 @@ app.get("/api/stats/summary", (req, res) => {
     ${where}
   `;
 
-  db.get(sql, params, (err, row) => {
-    if (err) {
-      console.error("DB summary error:", err);
-      return res.status(500).json({ error: "DB summary failed" });
-    }
-    res.json(row || {
+  try {
+    const row = await db.get(sql, params);
+    return res.json(row || {
       total_events: 0,
       unique_boosts: 0,
       unique_pods: 0,
@@ -379,25 +357,26 @@ app.get("/api/stats/summary", (req, res) => {
       revert_events: 0,
       latest_event: null
     });
-  });
+  } catch (error) {
+    console.error("DB summary error:", error);
+    return res.status(500).json({ error: "DB summary failed" });
+  }
 });
 
-app.get("/api/meta/namespaces", (req, res) => {
-  db.all(
-    `SELECT DISTINCT namespace FROM boosts WHERE namespace IS NOT NULL ORDER BY namespace ASC`,
-    [],
-    (err, rows) => {
-      if (err) {
-        console.error("DB namespaces error:", err);
-        return res.status(500).json({ error: "DB namespaces failed" });
-      }
-      res.json(rows.map((row) => row.namespace));
-    }
-  );
+app.get("/api/meta/namespaces", async (req, res) => {
+  try {
+    const rows = await db.all(
+      "SELECT DISTINCT namespace FROM boosts WHERE namespace IS NOT NULL ORDER BY namespace ASC"
+    );
+    return res.json(rows.map((row) => row.namespace));
+  } catch (error) {
+    console.error("DB namespaces error:", error);
+    return res.status(500).json({ error: "DB namespaces failed" });
+  }
 });
 
 // ==== API: export ====
-app.get("/api/boosts/export", (req, res) => {
+app.get("/api/boosts/export", async (req, res) => {
   const { format = "csv" } = req.query;
   const { range, from: fromStr, to: toStr, search, namespace } = req.query;
 
@@ -426,10 +405,12 @@ app.get("/api/boosts/export", (req, res) => {
   }
 
   if (search) {
-    where +=
-      " AND (boost_name LIKE ? OR pod LIKE ? OR container LIKE ? OR event_type LIKE ? OR source LIKE ? OR reason LIKE ? OR owner_name LIKE ? OR image LIKE ?)";
-    const like = `%${search}%`;
-    params.push(like, like, like, like, like, like, like, like);
+    const like = db.dialect === "postgres" ? "ILIKE" : "LIKE";
+    where += ` AND (boost_name ${like} ? OR pod ${like} ? OR container ${like} ? ` +
+      `OR event_type ${like} ? OR source ${like} ? OR reason ${like} ? ` +
+      `OR owner_name ${like} ? OR image ${like} ?)`;
+    const pattern = `%${search}%`;
+    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
   }
 
   const sql = `
@@ -457,27 +438,33 @@ app.get("/api/boosts/export", (req, res) => {
     FROM boosts
     ${where}
     ORDER BY timestamp DESC
+    LIMIT ?
   `;
+  params.push(MAX_EXPORT_ROWS);
 
-  db.all(sql, params, (err, rows) => {
-    if (err) {
-      console.error("DB export error:", err);
-      return res.status(500).json({ error: "DB export failed" });
-    }
+  let rows;
+  try {
+    rows = await db.all(sql, params);
+  } catch (error) {
+    console.error("DB export error:", error);
+    return res.status(500).json({ error: "DB export failed" });
+  }
 
-    if (format === "json") {
-      res.setHeader("Content-Type", "application/json");
-      return res.send(JSON.stringify(rows, null, 2));
-    }
+  if (format === "json") {
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("X-Export-Row-Limit", String(MAX_EXPORT_ROWS));
+    return res.send(JSON.stringify(rows, null, 2));
+  }
 
-    // CSV
-    res.setHeader("Content-Type", "text/csv");
-    res.setHeader(
-      "Content-Disposition",
-      "attachment; filename=boosts-export.csv"
-    );
+  // CSV
+  res.setHeader("Content-Type", "text/csv");
+  res.setHeader(
+    "Content-Disposition",
+    "attachment; filename=boosts-export.csv"
+  );
+  res.setHeader("X-Export-Row-Limit", String(MAX_EXPORT_ROWS));
 
-    const header = [
+  const header = [
       "event_uid",
       "boost_name",
       "namespace",
@@ -498,11 +485,11 @@ app.get("/api/boosts/export", (req, res) => {
       "boost_timestamp",
       "reason",
       "timestamp"
-    ];
+  ];
 
-    const lines = [header.join(",")];
-    for (const r of rows) {
-      lines.push(
+  const lines = [header.join(",")];
+  for (const r of rows) {
+    lines.push(
         [
           r.event_uid || "",
           r.boost_name,
@@ -525,16 +512,15 @@ app.get("/api/boosts/export", (req, res) => {
           r.reason || "",
           r.timestamp
         ]
-          .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+          .map(csvCell)
           .join(",")
-      );
-    }
-    res.send(lines.join("\n"));
-  });
+    );
+  }
+  return res.send(lines.join("\n"));
 });
 
-// ==== RETENTION JOB (hybrid) ====
-function runRetention() {
+// ==== RETENTION JOB ====
+async function runRetention() {
   if (!RETENTION_DAYS || RETENTION_DAYS <= 0) {
     console.log("Retention disabled (RETENTION_DAYS <= 0)");
     return;
@@ -547,30 +533,155 @@ function runRetention() {
     `[Retention] Deleting events older than ${cutoff.toISOString()} (RETENTION_DAYS=${RETENTION_DAYS})`
   );
 
-  db.run(
-    `DELETE FROM boosts WHERE timestamp < ?`,
-    [cutoff.toISOString()],
-    function (err) {
-      if (err) {
-        console.error("[Retention] Error deleting old rows:", err);
-      } else {
-        console.log(
-          `[Retention] Deleted ${this.changes} old rows from boosts table`
-        );
-      }
+  try {
+    const result = await db.runRetention(cutoff.toISOString());
+    if (result.skipped) {
+      console.log("[Retention] Another dashboard replica owns this retention run");
+      return;
     }
-  );
+    console.log(`[Retention] Deleted ${result.changes} old rows from boosts table`);
+  } catch (error) {
+    console.error("[Retention] Error deleting old rows:", error);
+  }
 }
 
-// run once at startup, then every RETENTION_INTERVAL_HOURS
-runRetention();
-setInterval(
-  runRetention,
-  RETENTION_INTERVAL_HOURS * 60 * 60 * 1000
-);
+function scheduleRetention() {
+  retentionPromise = retentionPromise.then(runRetention, runRetention);
+  return retentionPromise;
+}
 
 // ==== START SERVER ====
-app.listen(PORT, () => {
-  console.log(`Startup CPU Boost Dashboard listening on port ${PORT} basePath=${BASE_PATH}`);
-});
+async function startInternal({ database, port = PORT } = {}) {
+  db = database || createDatabase();
+  await db.migrate();
+  if (shuttingDown) {
+    throw new Error("Dashboard startup cancelled during database migration");
+  }
+
+  if (db.dialect === "sqlite") {
+    console.log(
+      `Database backend=sqlite path=${db.filename} tempDir=${db.temporaryDirectory}`
+    );
+  } else {
+    console.log("Database backend=postgres (pooled connections)");
+  }
+
+  server = await new Promise((resolve, reject) => {
+    const listener = app.listen(port, () => resolve(listener));
+    listener.once("error", reject);
+  });
+  if (shuttingDown) {
+    throw new Error("Dashboard startup cancelled before becoming ready");
+  }
+
+  const address = server.address();
+  const listeningPort = address && typeof address === "object" ? address.port : port;
+  console.log(
+    `Startup CPU Boost Dashboard listening on port ${listeningPort} ` +
+      `basePath=${BASE_PATH}`
+  );
+
+  void scheduleRetention();
+  retentionTimer = setInterval(
+    () => void scheduleRetention(),
+    RETENTION_INTERVAL_HOURS * 60 * 60 * 1000
+  );
+  return server;
+}
+
+function start(options = {}) {
+  if (startPromise) return startPromise;
+  shuttingDown = false;
+  retentionPromise = Promise.resolve();
+  startPromise = startInternal(options);
+  return startPromise;
+}
+
+async function stopInternal() {
+  shuttingDown = true;
+  if (retentionTimer) clearInterval(retentionTimer);
+  retentionTimer = undefined;
+
+  if (startPromise) {
+    try {
+      await startPromise;
+    } catch {
+      // Startup failures are handled by the startup caller; continue cleanup.
+    }
+  }
+
+  const listener = server;
+  server = undefined;
+  if (listener && listener.listening) {
+    await new Promise((resolve, reject) => {
+      listener.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+
+  await retentionPromise;
+
+  const database = db;
+  db = undefined;
+  if (database) await database.close();
+}
+
+function stop() {
+  if (stopPromise) return stopPromise;
+  stopPromise = stopInternal().finally(() => {
+    startPromise = undefined;
+    stopPromise = undefined;
+  });
+  return stopPromise;
+}
+
+function shutdown(signal) {
+  if (shuttingDown) return;
+  console.log(`${signal} received; draining HTTP requests and closing the database`);
+
+  const forcedExit = setTimeout(() => {
+    console.error("Graceful shutdown timed out");
+    process.exit(1);
+  }, 25000);
+  forcedExit.unref();
+
+  stop()
+    .then(() => {
+      clearTimeout(forcedExit);
+      console.log("Shutdown complete");
+      process.exit(0);
+    })
+    .catch((error) => {
+      console.error("Database close error:", error);
+      process.exit(1);
+    });
+}
+
+if (require.main === module) {
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
+  start().catch(async (error) => {
+    if (shuttingDown) return;
+    console.error("Failed to start dashboard:", error);
+    try {
+      if (db) await db.close();
+    } catch (closeError) {
+      console.error("Database close after startup failure failed:", closeError);
+    }
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  app,
+  csvCell,
+  firstDefined,
+  isoOrNull,
+  normalizeBasePath,
+  normalizeEvent,
+  parseRange,
+  runRetention,
+  start,
+  stop,
+  toMillis
+};
 

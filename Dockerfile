@@ -29,6 +29,7 @@ ENV APP_DIR=/opt/app \
 WORKDIR ${APP_DIR}
 
 COPY package*.json server.js ./
+COPY db ./db
 COPY public ./public
 
 RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
@@ -61,6 +62,7 @@ WORKDIR ${APP_DIR}
 
 COPY --from=deps --chown=1001:0 /opt/app/node_modules ./node_modules
 COPY --from=deps --chown=1001:0 /opt/app/server.js ./
+COPY --from=deps --chown=1001:0 /opt/app/db ./db
 COPY --from=deps --chown=1001:0 /opt/app/public ./public
 COPY --from=deps --chown=1001:0 /data /data
 

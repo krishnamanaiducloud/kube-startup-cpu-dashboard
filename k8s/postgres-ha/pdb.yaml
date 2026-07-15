@@ -1,0 +1,14 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: startup-boost-dashboard
+  namespace: kube-startup-cpu-boost-system
+  labels:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: postgres-ha
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: startup-boost-dashboard
+      app.kubernetes.io/instance: postgres-ha

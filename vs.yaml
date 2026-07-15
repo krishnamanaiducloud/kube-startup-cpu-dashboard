@@ -12,21 +12,26 @@ spec:
     - match:
         - uri:
             prefix: /your-prefix    # <-- replace with the dynamic path you want
+          method:
+            exact: GET
+        - uri:
+            prefix: /your-prefix
+          method:
+            exact: OPTIONS
       rewrite:
         uri: /                      # <-- ALWAYS rewrite to root
       corsPolicy:
         allowOrigins:
-          - https://yourdomain.com
+          - exact: https://yourdomain.com
         allowMethods:
           - GET
-          - POST
           - OPTIONS
         allowHeaders:
           - "*"
         allowCredentials: false
       route:
         - destination:
-            host: <app_name>.<namespace>.svc.cluster.local
+            host: startup-boost-dashboard.kube-startup-cpu-boost-system.svc.cluster.local
             port:
               number: 80
       timeout: 30s
