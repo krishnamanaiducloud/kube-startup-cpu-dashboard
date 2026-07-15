@@ -6,17 +6,18 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test --test-concurrency=1",
-    "check": "node --check server.js && node --check db/index.js && node --check db/sqlite.js && node --check db/postgres.js && node --test --test-concurrency=1"
+    "check:sqlite-version": "node scripts/check-sqlite-version.js",
+    "check": "node --check server.js && node --check db/index.js && node --check db/sqlite.js && node --check db/sqlite-version.js && node --check db/postgres.js && node --check scripts/check-sqlite-version.js && npm run check:sqlite-version && node --test --test-concurrency=1"
   },
   "dependencies": {
-    "body-parser": "^2.3.0",
-    "cors": "^2.8.6",
-    "express": "^4.22.2",
-    "pg": "^8.22.0",
-    "sqlite3": "^6.0.1"
+    "body-parser": "2.3.0",
+    "cors": "2.8.6",
+    "express": "5.2.1",
+    "pg": "8.22.0",
+    "sqlite3": "6.0.1"
   },
   "overrides": {
-    "tar": "7.5.19",
+    "tar": "7.5.20",
     "undici": "6.27.0"
   }
 }

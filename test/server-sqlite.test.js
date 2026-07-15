@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
+const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -117,6 +118,34 @@ test("stop during a migration prevents the HTTP server from starting", async () 
 
   await startupResult;
   await shutdown;
+  assert.equal(closeCalls, 1);
+});
+
+test("startup rejects when the HTTP port is already in use", async () => {
+  const occupiedPort = net.createServer();
+  await new Promise((resolve, reject) => {
+    occupiedPort.once("error", reject);
+    occupiedPort.listen(0, resolve);
+  });
+
+  let closeCalls = 0;
+  const database = {
+    dialect: "postgres",
+    async migrate() {},
+    async close() {
+      closeCalls += 1;
+    }
+  };
+
+  try {
+    const { port } = occupiedPort.address();
+    await assert.rejects(start({ database, port }), { code: "EADDRINUSE" });
+  } finally {
+    await stop();
+    await new Promise((resolve, reject) => {
+      occupiedPort.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
   assert.equal(closeCalls, 1);
 });
 

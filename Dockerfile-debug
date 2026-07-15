@@ -15,10 +15,18 @@ RUN apk upgrade --no-cache \
     ca-certificates \
     g++ \
     make \
-    python3
+    python3 \
+    "sqlite-dev>=3.53.0"
 
 COPY package*.json ./
-RUN npm ci --omit=dev \
+COPY db/sqlite-version.js ./db/sqlite-version.js
+COPY scripts/check-sqlite-version.js ./scripts/check-sqlite-version.js
+RUN npm_config_build_from_source=true \
+    npm_config_sqlite=/usr \
+    npm ci --omit=dev \
+  && MINIMUM_SQLITE_VERSION_EXCLUSIVE=3.52.0 npm run check:sqlite-version \
+  && readelf -d node_modules/sqlite3/build/Release/node_sqlite3.node \
+    | grep -q 'Shared library: \[libsqlite3.so.0\]' \
   && npm cache clean --force
 
 FROM ${NODE_IMAGE} AS debug
@@ -34,8 +42,10 @@ RUN apk upgrade --no-cache \
     ca-certificates \
     curl \
     iproute2 \
+    libstdc++ \
     procps \
-    sqlite \
+    "sqlite>=3.53.0" \
+    "sqlite-libs>=3.53.0" \
     tini \
   && rm -rf \
     /opt/yarn \

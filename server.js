@@ -560,14 +560,21 @@ async function startInternal({ database, port = PORT } = {}) {
 
   if (db.dialect === "sqlite") {
     console.log(
-      `Database backend=sqlite path=${db.filename} tempDir=${db.temporaryDirectory}`
+      `Database backend=sqlite version=${db.engineVersion} ` +
+        `path=${db.filename} tempDir=${db.temporaryDirectory}`
     );
   } else {
     console.log("Database backend=postgres (pooled connections)");
   }
 
   server = await new Promise((resolve, reject) => {
-    const listener = app.listen(port, () => resolve(listener));
+    const listener = app.listen(port, (error) => {
+      if (error) {
+        reject(error);
+        return;
+      }
+      resolve(listener);
+    });
     listener.once("error", reject);
   });
   if (shuttingDown) {

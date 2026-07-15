@@ -15,10 +15,18 @@ RUN apk upgrade --no-cache \
     ca-certificates \
     g++ \
     make \
-    python3
+    python3 \
+    "sqlite-dev>=3.53.0"
 
 COPY package*.json ./
-RUN npm ci --omit=dev \
+COPY db/sqlite-version.js ./db/sqlite-version.js
+COPY scripts/check-sqlite-version.js ./scripts/check-sqlite-version.js
+RUN npm_config_build_from_source=true \
+    npm_config_sqlite=/usr \
+    npm ci --omit=dev \
+  && MINIMUM_SQLITE_VERSION_EXCLUSIVE=3.52.0 npm run check:sqlite-version \
+  && readelf -d node_modules/sqlite3/build/Release/node_sqlite3.node \
+    | grep -q 'Shared library: \[libsqlite3.so.0\]' \
   && npm cache clean --force
 
 ENV APP_DIR=/opt/app \
@@ -44,7 +52,10 @@ ENV APP_DIR=/opt/app \
     PORT=8080
 
 RUN apk upgrade --no-cache \
-  && apk add --no-cache ca-certificates \
+  && apk add --no-cache \
+    ca-certificates \
+    libstdc++ \
+    "sqlite-libs>=3.53.0" \
   && rm -rf \
     /opt/yarn \
     /usr/local/lib/node_modules/npm \
@@ -69,5 +80,8 @@ COPY --from=deps --chown=1001:0 /data /data
 USER 1001:0
 
 EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 CMD ["node", "server.js"]

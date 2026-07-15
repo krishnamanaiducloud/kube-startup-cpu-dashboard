@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 const { SQLITE_INSERT_EVENT_SQL } = require("./sql");
+const { assertSupportedSQLiteVersion } = require("./sqlite-version");
 
 const SQLITE_COLUMNS = [
   ["event_uid", "TEXT"],
@@ -134,6 +135,9 @@ class SQLiteDatabase {
   }
 
   async migrate() {
+    const versionRow = await this.get("SELECT sqlite_version() AS version");
+    this.engineVersion = assertSupportedSQLiteVersion(versionRow && versionRow.version);
+
     await this.run("BEGIN IMMEDIATE");
     try {
       await this.run(`

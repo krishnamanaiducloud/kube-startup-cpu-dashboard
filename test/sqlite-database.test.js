@@ -5,6 +5,11 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { SQLiteDatabase } = require("../db/sqlite");
+const {
+  MINIMUM_SQLITE_VERSION_EXCLUSIVE,
+  assertSupportedSQLiteVersion,
+  compareSQLiteVersions
+} = require("../db/sqlite-version");
 const { eventValues } = require("../test-support/helpers");
 
 async function temporaryDatabase(t) {
@@ -19,6 +24,56 @@ async function temporaryDatabase(t) {
   });
   return database;
 }
+
+test("SQLite engine is newer than 3.50.2", async (t) => {
+  const database = await temporaryDatabase(t);
+  const row = await database.get("SELECT sqlite_version() AS version");
+  console.log(`SQLite engine version: ${row.version}`);
+  assert.equal(compareSQLiteVersions(row.version, MINIMUM_SQLITE_VERSION_EXCLUSIVE) > 0, true);
+  assert.equal(assertSupportedSQLiteVersion(row.version), row.version);
+});
+
+test("SQLite version guard rejects the minimum version and malformed values", () => {
+  assert.throws(
+    () => assertSupportedSQLiteVersion(MINIMUM_SQLITE_VERSION_EXCLUSIVE),
+    /required version is greater/i
+  );
+  assert.throws(() => assertSupportedSQLiteVersion("not-a-version"), /invalid sqlite version/i);
+});
+
+test("SQLite migration rejects an unsupported engine before changing the schema", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "boost-dashboard-old-sqlite-"));
+  let runCalls = 0;
+
+  class UnsupportedSQLiteDatabase {
+    configure() {}
+
+    get(sql, params, callback) {
+      callback(null, { version: MINIMUM_SQLITE_VERSION_EXCLUSIVE });
+    }
+
+    run() {
+      runCalls += 1;
+    }
+
+    close(callback) {
+      callback();
+    }
+  }
+
+  const database = new SQLiteDatabase({
+    filename: path.join(directory, "boost-metrics.db"),
+    temporaryDirectory: path.join(directory, "tmp"),
+    sqlite3Module: { Database: UnsupportedSQLiteDatabase }
+  });
+  t.after(async () => {
+    await database.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+
+  await assert.rejects(database.migrate(), /required version is greater/i);
+  assert.equal(runCalls, 0);
+});
 
 test("SQLite migration, adapter methods, deduplication, and retention", async (t) => {
   const database = await temporaryDatabase(t);
