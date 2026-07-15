@@ -1,8 +1,8 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-ARG GO_IMAGE=golang:1.26.4-alpine3.24
-ARG ALPINE_IMAGE=alpine:3.24.1
+ARG GO_IMAGE=golang:1.26.5-alpine3.24@sha256:0178a641fbb4858c5f1b48e34bdaabe0350a330a1b1149aabd498d0699ff5fb2
+ARG ALPINE_IMAGE=alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
 
 FROM ${GO_IMAGE} AS build
 
@@ -15,7 +15,7 @@ ENV CGO_ENABLED=0 \
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
 
-COPY . .
+COPY *.go ./
 
 RUN go build -trimpath \
     -ldflags="-s -w -extldflags=-static" \
@@ -38,7 +38,7 @@ RUN chgrp -R 0 /opt/app /certs && \
 # ============================
 # 3. RUNTIME STAGE (DISTROLESS)
 # ============================
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
 
 WORKDIR /opt/app
 
@@ -51,6 +51,8 @@ COPY --from=prep /certs /certs
 
 # Copy certs (for HTTPS calls if needed)
 COPY --from=build /etc/ssl/certs /etc/ssl/certs
+
+USER 65532:0
 
 EXPOSE 8443
 

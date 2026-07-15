@@ -194,15 +194,17 @@ go build -trimpath -ldflags="-s -w" -o log-ingester .
 docker build -t log-ingester:latest .
 ```
 
-The Dockerfile uses a two-stage build:
+The Dockerfile uses three stages. Each base is pinned to its verified
+multi-platform image digest:
 
 | Stage | Base image |
 |---|---|
-| Build | `golang:1.26.1-alpine3.23` |
-| Runtime | `alpine:3.23.3` |
+| Build | `golang:1.26.5-alpine3.24` |
+| Permissions preparation | `alpine:3.24.1` |
+| Runtime | `gcr.io/distroless/static-debian13:nonroot` |
 
-The final image runs as non-root `UID 1001` and contains only the static
-binary plus CA certificates.
+The final image runs as non-root and contains only the static binary, prepared
+writable directories, and CA certificates.
 
 ---
 
@@ -280,13 +282,13 @@ roleRef:
 
 ### OpenShift Notes
 
-- The image runs as **UID `1001`** (numeric), satisfying the `restricted`
-  Security Context Constraint (SCC) which forbids named users.
-- Directories `/certs` and `/opt/app` are owned `1001:0` with `chmod g=u`,
-  allowing the arbitrary UID injected by OpenShift to read/write them via
-  the preserved GID `0`.
-- If your cluster uses a custom SCC, ensure `runAsUser` is set to
-  `MustRunAsNonRoot` or specifies UID `1001`.
+- The manifest does not set a fixed UID, allowing OpenShift's `restricted-v2`
+  Security Context Constraint to assign a UID from the namespace range.
+- Directories `/certs` and `/opt/app` are group `0` writable, allowing the
+  arbitrary UID injected by OpenShift to use them without an `anyuid` SCC.
+- The container and pod security contexts require non-root execution, drop all
+  Linux capabilities, disable privilege escalation, and use RuntimeDefault
+  seccomp.
 
 ### TLS Certificates
 
@@ -314,9 +316,9 @@ On OpenShift you can provision the secret automatically using a
 
 | Package | Version | Purpose |
 |---|---|---|
-| `k8s.io/client-go` | `v0.35.3` | Kubernetes API client & log streaming |
-| `k8s.io/api` | `v0.35.3` | Kubernetes API types |
-| `k8s.io/apimachinery` | `v0.35.3` | Label selectors, meta types |
+| `k8s.io/client-go` | `v0.36.2` | Kubernetes API client & log streaming |
+| `k8s.io/api` | `v0.36.2` | Kubernetes API types |
+| `k8s.io/apimachinery` | `v0.36.2` | Label selectors, meta types |
 
 ---
 
