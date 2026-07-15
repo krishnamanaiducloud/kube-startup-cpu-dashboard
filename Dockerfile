@@ -13,7 +13,7 @@ ENV CGO_ENABLED=0 \
     GOARCH=amd64
 
 COPY go.mod go.sum ./
-RUN go mod tidy && go mod download && go mod verify
+RUN go mod download && go mod verify
 
 COPY . .
 

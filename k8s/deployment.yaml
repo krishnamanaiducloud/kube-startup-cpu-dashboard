@@ -1,0 +1,160 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: log-ingester
+  labels:
+    app.kubernetes.io/name: log-ingester
+spec:
+  # Any positive replica count is supported. Exactly one candidate tails logs.
+  replicas: 2
+  minReadySeconds: 5
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: log-ingester
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: log-ingester
+    spec:
+      serviceAccountName: log-ingester
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: log-ingester
+                topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: log-ingester
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: log-ingester
+      containers:
+        - name: log-ingester
+          # Replace with an immutable registry tag or digest before deployment.
+          image: log-ingester:prod
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: KSCB_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: DASHBOARD_URL
+              value: http://boost-dashboard:80/api/boost-events
+            - name: LEADER_ELECTION_ENABLED
+              value: "true"
+            - name: LEADER_ELECTION_LEASE_NAME
+              value: log-ingester
+            - name: LEADER_ELECTION_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: LEADER_ELECTION_IDENTITY
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: LEADER_ELECTION_LEASE_DURATION
+              value: 15s
+            - name: LEADER_ELECTION_RENEW_DEADLINE
+              value: 10s
+            - name: LEADER_ELECTION_RETRY_PERIOD
+              value: 2s
+            - name: DASHBOARD_WORKERS
+              value: "2"
+            - name: DASHBOARD_QUEUE_SIZE
+              value: "1000"
+            - name: DASHBOARD_TIMEOUT
+              value: 10s
+            - name: DASHBOARD_MAX_RETRIES
+              value: "3"
+            - name: DASHBOARD_RETRY_TRANSIENT_FOREVER
+              value: "true"
+            - name: DASHBOARD_RETRY_BASE_DELAY
+              value: 500ms
+            - name: LOG_LOOKBACK
+              value: 5m
+            - name: SHUTDOWN_TIMEOUT
+              value: 45s
+            # Generic Kubernetes probes are HTTP. Enable TLS only when a
+            # serving-certificate Secret is mounted and set probe scheme HTTPS.
+            - name: TLS_ENABLED
+              value: "false"
+            - name: TLS_PORT
+              value: "8080"
+          ports:
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            failureThreshold: 30
+            periodSeconds: 2
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: log-ingester
+  labels:
+    app.kubernetes.io/name: log-ingester
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: log-ingester
