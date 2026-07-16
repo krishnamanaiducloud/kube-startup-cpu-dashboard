@@ -3,13 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="app-base-path" content="." />
+  <meta name="app-base-path" content="__APP_BASE_PATH__" />
+  <meta name="app-refresh-interval" content="__APP_REFRESH_INTERVAL_MS__" />
   <title>Startup CPU Boost Dashboard</title>
-  <link rel="icon" type="image/png" sizes="32x32" href="./favicon_32x32.png" />
-  <link rel="icon" type="image/png" sizes="64x64" href="./favicon_64x64.png" />
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="icon" type="image/png" sizes="32x32" href="__APP_BASE_HREF__favicon_32x32.png" />
+  <link rel="icon" type="image/png" sizes="64x64" href="__APP_BASE_HREF__favicon_64x64.png" />
+  <link rel="stylesheet" href="__APP_BASE_HREF__styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#mainContent">Skip to dashboard content</a>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Dashboard navigation">
       <div class="brand">
@@ -20,8 +22,8 @@
         </div>
       </div>
 
-      <nav class="nav-list">
-        <a class="nav-item active" href="#overview">Overview</a>
+      <nav class="nav-list" aria-label="Dashboard sections">
+        <a class="nav-item active" href="#overview" aria-current="location">Overview</a>
         <a class="nav-item" href="#events">Events</a>
         <a class="nav-item" href="#export">Export</a>
       </nav>
@@ -35,11 +37,11 @@
       </div>
     </aside>
 
-    <main class="main">
-      <section class="topbar">
+    <main class="main" id="mainContent" tabindex="-1">
+      <section class="topbar" id="export" aria-labelledby="pageTitle">
         <div>
           <p class="eyebrow">Operational dashboard</p>
-          <h1>CPU boost activity</h1>
+          <h1 id="pageTitle">CPU boost activity</h1>
         </div>
         <div class="topbar-actions">
           <button class="button ghost" id="refresh">Refresh</button>
@@ -48,7 +50,11 @@
         </div>
       </section>
 
-      <section class="filters" aria-label="Filters">
+      <div class="status-banner" id="loadStatus" role="status" aria-live="polite">
+        Loading dashboard data…
+      </div>
+
+      <form class="filters" id="filters" aria-label="Event filters">
         <label>
           <span>Time range</span>
           <select id="range">
@@ -82,7 +88,8 @@
           <span>To</span>
           <input id="to" type="datetime-local" />
         </label>
-      </section>
+        <button class="button ghost clear-filters" id="clearFilters" type="button">Clear filters</button>
+      </form>
 
       <section class="metrics-grid" id="overview" aria-label="Summary">
         <article class="metric-card metric-total">
@@ -113,12 +120,32 @@
             <span class="badge" id="statUniqueBoosts">0 boosts</span>
           </div>
           <div class="chart-frame">
-            <canvas id="timeline" aria-label="Event timeline chart"></canvas>
+            <canvas id="timeline" aria-hidden="true"></canvas>
           </div>
           <div class="chart-legend" aria-hidden="true">
             <span><i class="legend-dot increase"></i>Increase</span>
             <span><i class="legend-dot revert"></i>Revert</span>
           </div>
+          <details class="chart-data">
+            <summary>View timeline as an accessible table</summary>
+            <p>The timeline summarizes events loaded on the current table page.</p>
+            <button class="button ghost" id="clearChartFilter" type="button" hidden>
+              Show all events on this page
+            </button>
+            <div class="table-wrap compact" tabindex="0" role="region" aria-label="Scrollable timeline event totals">
+              <table>
+                <caption class="visually-hidden">Increase and revert events by timeline interval</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Interval</th>
+                    <th scope="col">Increases</th>
+                    <th scope="col">Reverts</th>
+                  </tr>
+                </thead>
+                <tbody id="timelineDataBody"></tbody>
+              </table>
+            </div>
+          </details>
         </article>
 
         <article class="panel insight-panel">
@@ -140,30 +167,45 @@
           </div>
           <span class="badge" id="rowCount">0 rows</span>
         </div>
-        <div class="table-wrap">
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable CPU boost event records">
           <table>
+            <caption class="visually-hidden">CPU boost event records matching the selected filters</caption>
             <thead>
               <tr>
-                <th>Time</th>
-                <th>Namespace</th>
-                <th>Boost</th>
-                <th>Pod</th>
-                <th>Container</th>
-                <th>Workload</th>
-                <th>Type</th>
-                <th>CPU before</th>
-                <th>CPU after</th>
-                <th>Image</th>
-                <th>Reason</th>
+                <th scope="col">Time</th>
+                <th scope="col">Namespace</th>
+                <th scope="col">Boost</th>
+                <th scope="col">Pod</th>
+                <th scope="col">Container</th>
+                <th scope="col">Workload</th>
+                <th scope="col">Type</th>
+                <th scope="col">CPU before</th>
+                <th scope="col">CPU after</th>
+                <th scope="col">Image</th>
+                <th scope="col">Reason</th>
               </tr>
             </thead>
             <tbody id="eventsBody"></tbody>
           </table>
         </div>
+        <div class="pagination" aria-label="Event table pagination">
+          <label>
+            <span>Rows per page</span>
+            <select id="pageSize">
+              <option value="25">25</option>
+              <option value="50">50</option>
+              <option value="100" selected>100</option>
+              <option value="200">200</option>
+            </select>
+          </label>
+          <button class="button ghost" id="previousPage" type="button">Previous</button>
+          <span id="pageStatus" role="status" aria-live="polite">Page 1</span>
+          <button class="button ghost" id="nextPage" type="button">Next</button>
+        </div>
       </section>
     </main>
   </div>
 
-  <script src="./app.js" defer></script>
+  <script src="__APP_BASE_HREF__app.js" defer></script>
 </body>
 </html>

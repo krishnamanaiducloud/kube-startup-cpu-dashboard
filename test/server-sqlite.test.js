@@ -6,7 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { SQLiteDatabase } = require("../db/sqlite");
-const { csvCell, start, stop } = require("../server");
+const { csvCell, normalizeBasePath, renderIndex, start, stop } = require("../server");
 
 test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "boost-dashboard-http-"));
@@ -23,9 +23,26 @@ test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
     await fs.rm(directory, { recursive: true, force: true });
   });
 
-  const health = await fetch(`${base}/health/ready`);
+  const health = await fetch(`${base}/health/ready`, {
+    headers: { "X-Request-ID": "dashboard-test-request" }
+  });
   assert.equal(health.status, 200);
   assert.deepEqual(await health.json(), { ok: true });
+  assert.equal(health.headers.get("x-request-id"), "dashboard-test-request");
+  assert.equal(health.headers.get("x-powered-by"), null);
+  assert.match(health.headers.get("content-security-policy"), /default-src 'self'/);
+  assert.equal(health.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(
+    health.headers.get("permissions-policy"),
+    "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
+  );
+
+  const index = await fetch(`${base}/`);
+  const indexHtml = await index.text();
+  assert.equal(index.status, 200);
+  assert.match(indexHtml, /name="app-base-path" content="\/"/);
+  assert.match(indexHtml, /href="\/styles\.css"/);
+  assert.doesNotMatch(indexHtml, /__APP_/);
 
   const timestamp = new Date().toISOString();
   const payload = {
@@ -48,6 +65,7 @@ test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
 
   const inserted = await post();
   assert.equal(inserted.status, 200);
+  assert.match(inserted.headers.get("ratelimit-policy"), /12000/);
   assert.deepEqual(await inserted.json(), { ok: true, id: 1, inserted: true });
 
   const duplicate = await post();
@@ -61,6 +79,19 @@ test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
   assert.equal(events.length, 1);
   assert.equal(events[0].event_uid, "http-event-1");
 
+  const eventPageResponse = await fetch(
+    `${base}/api/boosts?includeTotal=true&limit=1&offset=0&search=example-boost`
+  );
+  assert.equal(eventPageResponse.headers.get("x-total-count"), "1");
+  assert.match(eventPageResponse.headers.get("ratelimit-policy"), /600/);
+  assert.equal(eventPageResponse.headers.get("x-page-limit"), "1");
+  assert.deepEqual(await eventPageResponse.json(), {
+    items: events,
+    total: 1,
+    limit: 1,
+    offset: 0
+  });
+
   const summary = await (await fetch(`${base}/api/stats/summary`)).json();
   assert.deepEqual(summary, {
     total_events: 1,
@@ -70,6 +101,20 @@ test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
     revert_events: 0,
     latest_event: timestamp
   });
+
+  const filteredSummary = await (
+    await fetch(`${base}/api/stats/summary?search=does-not-exist`)
+  ).json();
+  assert.equal(filteredSummary.total_events, 0);
+
+  const literalWildcard = await (
+    await fetch(`${base}/api/boosts?includeTotal=true&search=%25`)
+  ).json();
+  assert.equal(literalWildcard.total, 0);
+
+  const invalidRange = await fetch(`${base}/api/boosts?from=not-a-date`);
+  assert.equal(invalidRange.status, 400);
+  assert.match((await invalidRange.json()).error, /invalid from timestamp/i);
 
   const namespaces = await (await fetch(`${base}/api/meta/namespaces`)).json();
   assert.deepEqual(namespaces, ["default"]);
@@ -153,4 +198,17 @@ test("CSV cells neutralize spreadsheet formulas", () => {
   assert.equal(csvCell("=1+1"), '"\'=1+1"');
   assert.equal(csvCell("safe"), '"safe"');
   assert.equal(csvCell(null), '""');
+});
+
+test("base paths are normalized, validated, and injected into the UI", () => {
+  assert.equal(normalizeBasePath("/"), "/");
+  assert.equal(normalizeBasePath("boost-dashboard/"), "/boost-dashboard");
+  assert.throws(() => normalizeBasePath("/../admin"), /invalid base_path/i);
+  assert.throws(() => normalizeBasePath("/boost dashboard"), /invalid base_path/i);
+
+  const html = renderIndex("/boost-dashboard");
+  assert.match(html, /content="\/boost-dashboard"/);
+  assert.match(html, /src="\/boost-dashboard\/app\.js"/);
+  assert.match(html, /href="\/boost-dashboard\/styles\.css"/);
+  assert.doesNotMatch(html, /__APP_/);
 });

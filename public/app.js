@@ -3,19 +3,48 @@ const state = {
   timelineHits: [],
   timelineSelection: null,
   timer: null,
-  resizeTimer: null
+  autoTimer: null,
+  resizeTimer: null,
+  controller: null,
+  loadPromise: null,
+  refreshQueued: false,
+  loadedOnce: false,
+  lastSuccessfulAt: null,
+  pagination: {
+    limit: 100,
+    offset: 0,
+    total: 0
+  }
 };
 
-function apiUrl(path) {
-  const base = document.querySelector('meta[name="app-base-path"]')?.content || ".";
-  const cleanBase = base.endsWith("/") ? base.slice(0, -1) : base;
-  return `${cleanBase}/${path.replace(/^\/+/, "")}`;
+function buildApiUrl(basePath, requestPath) {
+  const normalizedBase = !basePath || basePath === "/"
+    ? ""
+    : `/${String(basePath).replace(/^\/+|\/+$/g, "")}`;
+  return `${normalizedBase}/${String(requestPath).replace(/^\/+/, "")}`;
 }
 
-async function fetchJSON(path) {
-  const response = await fetch(apiUrl(path), { headers: { Accept: "application/json" } });
+function apiUrl(requestPath) {
+  const base = document.querySelector('meta[name="app-base-path"]')?.content || "/";
+  return buildApiUrl(base, requestPath);
+}
+
+async function fetchJSON(requestPath, signal) {
+  const response = await fetch(apiUrl(requestPath), {
+    headers: { Accept: "application/json" },
+    signal
+  });
   if (!response.ok) {
-    throw new Error(`Request failed: ${response.status}`);
+    let detail = "";
+    try {
+      detail = (await response.json()).error || "";
+    } catch {
+      // The status is sufficient when an upstream returns a non-JSON error.
+    }
+    const requestId = response.headers.get("x-request-id");
+    throw new Error(
+      `${detail || `Request failed: ${response.status}`}${requestId ? ` (request ${requestId})` : ""}`
+    );
   }
   return response.json();
 }
@@ -28,12 +57,15 @@ function encodeParams(params) {
 }
 
 function getFilters() {
+  const from = document.getElementById("from").value;
+  const to = document.getElementById("to").value;
   return {
-    range: document.getElementById("range").value,
+    // Custom timestamps replace, rather than partially combine with, the preset.
+    range: from || to ? "" : document.getElementById("range").value,
     namespace: document.getElementById("namespace").value.trim(),
     search: document.getElementById("search").value.trim(),
-    from: document.getElementById("from").value,
-    to: document.getElementById("to").value
+    from,
+    to
   };
 }
 
@@ -123,7 +155,15 @@ function cpuPair(before, after) {
 
 function renderTable(events) {
   const body = document.getElementById("eventsBody");
-  document.getElementById("rowCount").textContent = `${number(events.length)} rows`;
+  const selected = Boolean(state.timelineSelection);
+  const start = state.pagination.total === 0 ? 0 : state.pagination.offset + 1;
+  const end = Math.min(
+    state.pagination.offset + state.events.length,
+    state.pagination.total
+  );
+  document.getElementById("rowCount").textContent = selected
+    ? `${number(events.length)} selected on this page`
+    : `Showing ${number(start)}–${number(end)} of ${number(state.pagination.total)}`;
 
   if (!events.length) {
     const row = document.createElement("tr");
@@ -170,6 +210,16 @@ function renderTable(events) {
   });
 
   body.replaceChildren(...rows);
+}
+
+function updatePagination() {
+  const { limit, offset, total } = state.pagination;
+  const page = Math.floor(offset / limit) + 1;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  document.getElementById("pageStatus").textContent = `Page ${number(page)} of ${number(pages)}`;
+  document.getElementById("previousPage").disabled = offset <= 0;
+  document.getElementById("nextPage").disabled = offset + limit >= total;
+  document.getElementById("pageSize").value = String(limit);
 }
 
 function workload(event) {
@@ -272,6 +322,7 @@ function renderTimeline(events) {
   if (!sorted.length) {
     state.timelineSelection = null;
     drawEmptyTimeline(ctx, width, height, padding, chartWidth, chartHeight, colors);
+    renderTimelineAlternative([]);
     return;
   }
 
@@ -301,6 +352,8 @@ function renderTimeline(events) {
       series[index].increaseEvents.push(event);
     }
   });
+
+  renderTimelineAlternative(series);
 
   const maxValue = Math.max(1, ...series.map((point) => point.increase + point.revert));
 
@@ -383,6 +436,58 @@ function renderTimeline(events) {
   ctx.fillText("Events", padding.left, 8);
 }
 
+function renderTimelineAlternative(series) {
+  const body = document.getElementById("timelineDataBody");
+  if (!body) return;
+  if (!series.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 3;
+    cell.className = "empty-state";
+    cell.textContent = "No events in this time window.";
+    row.appendChild(cell);
+    body.replaceChildren(row);
+    return;
+  }
+
+  const rows = series
+    .filter((point) => point.increase > 0 || point.revert > 0)
+    .map((point) => {
+      const row = document.createElement("tr");
+      const interval = document.createElement("th");
+      interval.scope = "row";
+      interval.textContent = `${chartTime(point.bucketStart)} – ${chartTime(point.bucketEnd)}`;
+      row.append(interval);
+
+      ["increase", "revert"].forEach((type) => {
+        const cell = document.createElement("td");
+        const count = point[type];
+        if (count > 0) {
+          const button = document.createElement("button");
+          button.className = "chart-data-button";
+          button.type = "button";
+          button.textContent = plural(count, "event");
+          button.setAttribute(
+            "aria-label",
+            `Show ${plural(count, `${type} event`)} from ${chartTime(point.bucketStart)} to ${chartTime(point.bucketEnd)}`
+          );
+          button.addEventListener("click", () => showTimelineSelection({
+            type,
+            events: point[`${type}Events`],
+            bucketStart: point.bucketStart,
+            bucketEnd: point.bucketEnd
+          }));
+          cell.append(button);
+        } else {
+          cell.textContent = "0";
+        }
+        row.append(cell);
+      });
+      return row;
+    });
+  body.replaceChildren(...rows);
+}
+
 function toTimelineHit(segment, padding) {
   return {
     ...segment,
@@ -433,8 +538,10 @@ function findTimelineHit(event) {
 }
 
 function showTimelineSelection(hit) {
+  const clearButton = document.getElementById("clearChartFilter");
   if (!hit) {
     state.timelineSelection = null;
+    if (clearButton) clearButton.hidden = true;
     renderTable(state.events);
     renderInsights(state.events);
     renderTimeline(state.events);
@@ -446,29 +553,116 @@ function showTimelineSelection(hit) {
     bucketStart: hit.bucketStart,
     bucketEnd: hit.bucketEnd
   };
+  if (clearButton) clearButton.hidden = false;
 
   const selectedEvents = sortNewestFirst(hit.events);
   renderTable(selectedEvents);
   renderInsights(selectedEvents);
   renderTimeline(state.events);
-  document.getElementById("events")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  document.getElementById("events")?.scrollIntoView({
+    behavior: reducedMotion ? "auto" : "smooth",
+    block: "start"
+  });
 }
 
-async function loadData() {
-  const query = encodeParams(getFilters());
-  const [summary, events, namespaces] = await Promise.all([
-    fetchJSON(`api/stats/summary?${query}`),
-    fetchJSON(`api/boosts?${query}`),
-    fetchJSON("api/meta/namespaces")
-  ]);
+function setLoadStatus(kind, message) {
+  const status = document.getElementById("loadStatus");
+  status.className = `status-banner ${kind}`;
+  status.textContent = message;
+}
 
-  state.events = events;
-  state.timelineSelection = null;
-  setSummary(summary);
-  setNamespaces(namespaces);
-  renderTable(events);
-  renderInsights(events);
-  renderTimeline(events);
+async function loadDataOnce() {
+  const controller = new AbortController();
+  state.controller = controller;
+  const refreshButton = document.getElementById("refresh");
+  refreshButton.disabled = true;
+  refreshButton.setAttribute("aria-busy", "true");
+  setLoadStatus("loading", state.loadedOnce ? "Refreshing dashboard data…" : "Loading dashboard data…");
+
+  const query = encodeParams({
+    ...getFilters(),
+    includeTotal: true,
+    limit: state.pagination.limit,
+    offset: state.pagination.offset
+  });
+
+  try {
+    const [summary, eventPage, namespaces] = await Promise.all([
+      fetchJSON(`api/stats/summary?${query}`, controller.signal),
+      fetchJSON(`api/boosts?${query}`, controller.signal),
+      fetchJSON("api/meta/namespaces", controller.signal)
+    ]);
+    if (!eventPage || !Array.isArray(eventPage.items)) {
+      throw new Error("The events API returned an invalid response");
+    }
+
+    const pageLimit = Math.max(1, Number(eventPage.limit));
+    const pageTotal = Math.max(0, Number(eventPage.total));
+    const pageOffset = Math.max(0, Number(eventPage.offset));
+    if (pageTotal > 0 && pageOffset >= pageTotal) {
+      state.pagination.offset = Math.floor((pageTotal - 1) / pageLimit) * pageLimit;
+      state.refreshQueued = true;
+      return;
+    }
+    state.events = eventPage.items;
+    state.pagination = {
+      limit: pageLimit,
+      offset: pageTotal === 0 ? 0 : pageOffset,
+      total: pageTotal
+    };
+    state.timelineSelection = null;
+    state.loadedOnce = true;
+    state.lastSuccessfulAt = new Date();
+    setSummary(summary);
+    setNamespaces(namespaces);
+    renderTable(state.events);
+    renderInsights(state.events);
+    renderTimeline(state.events);
+    updatePagination();
+    document.getElementById("clearChartFilter").hidden = true;
+    document.getElementById("lastUpdated").textContent =
+      `Latest event: ${localTime(summary.latest_event)} · Refreshed ${state.lastSuccessfulAt.toLocaleTimeString()}`;
+    setLoadStatus(
+      "success",
+      `Dashboard data is current. ${number(state.pagination.total)} matching events.`
+    );
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    console.error(error);
+    const staleMessage = state.lastSuccessfulAt
+      ? ` Showing data last refreshed ${state.lastSuccessfulAt.toLocaleTimeString()}.`
+      : " No dashboard data has loaded yet.";
+    setLoadStatus("error", `Could not refresh dashboard data: ${error.message}.${staleMessage}`);
+    if (!state.loadedOnce) {
+      state.pagination.total = 0;
+      renderTable([]);
+      renderInsights([]);
+      renderTimeline([]);
+      updatePagination();
+    }
+  } finally {
+    if (state.controller === controller) state.controller = null;
+    refreshButton.disabled = false;
+    refreshButton.removeAttribute("aria-busy");
+  }
+}
+
+function requestDataRefresh({ resetPage = false } = {}) {
+  if (resetPage) state.pagination.offset = 0;
+  state.refreshQueued = true;
+  if (state.controller) state.controller.abort();
+  if (state.loadPromise) return state.loadPromise;
+
+  state.loadPromise = (async () => {
+    while (state.refreshQueued) {
+      state.refreshQueued = false;
+      await loadDataOnce();
+    }
+  })().finally(() => {
+    state.loadPromise = null;
+  });
+  return state.loadPromise;
 }
 
 function exportData(format) {
@@ -481,41 +675,110 @@ function scheduleTimelineRender() {
   state.resizeTimer = setTimeout(() => renderTimeline(state.events), 80);
 }
 
-["range", "namespace", "search", "from", "to"].forEach((id) => {
-  document.getElementById(id).addEventListener("change", () => loadData().catch(console.error));
-});
-document.getElementById("search").addEventListener("input", () => {
-  clearTimeout(state.timer);
-  state.timer = setTimeout(() => loadData().catch(console.error), 300);
-});
-document.getElementById("refresh").addEventListener("click", () => loadData().catch(console.error));
-document.getElementById("exportCsv").addEventListener("click", () => exportData("csv"));
-document.getElementById("exportJson").addEventListener("click", () => exportData("json"));
-
-const timelineCanvas = document.getElementById("timeline");
-timelineCanvas.addEventListener("click", (event) => {
-  showTimelineSelection(findTimelineHit(event));
-});
-timelineCanvas.addEventListener("mousemove", (event) => {
-  const hit = findTimelineHit(event);
-  timelineCanvas.style.cursor = hit ? "pointer" : "default";
-  timelineCanvas.title = hit ? describeTimelineHit(hit) : "";
-});
-timelineCanvas.addEventListener("mouseleave", () => {
-  timelineCanvas.style.cursor = "default";
-  timelineCanvas.title = "";
-});
-
-if ("ResizeObserver" in window) {
-  const observer = new ResizeObserver(scheduleTimelineRender);
-  observer.observe(timelineCanvas.parentElement || timelineCanvas);
-} else {
-  window.addEventListener("resize", scheduleTimelineRender);
+function updateNavigation() {
+  const current = window.location.hash || "#overview";
+  document.querySelectorAll(".nav-item").forEach((link) => {
+    const active = link.hash === current;
+    link.classList.toggle("active", active);
+    if (active) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  });
 }
 
-loadData().catch((error) => {
-  console.error(error);
-  renderTable([]);
-  renderInsights([]);
-  renderTimeline([]);
-});
+function debounceFilterRefresh() {
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => void requestDataRefresh({ resetPage: true }), 300);
+}
+
+function initializeDashboard() {
+  document.getElementById("filters").addEventListener("submit", (event) => event.preventDefault());
+  document.getElementById("range").addEventListener("change", () => {
+    document.getElementById("from").value = "";
+    document.getElementById("to").value = "";
+    void requestDataRefresh({ resetPage: true });
+  });
+  ["from", "to"].forEach((id) => {
+    document.getElementById(id).addEventListener("change", () => {
+      void requestDataRefresh({ resetPage: true });
+    });
+  });
+  ["namespace", "search"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", debounceFilterRefresh);
+    document.getElementById(id).addEventListener("change", () => {
+      void requestDataRefresh({ resetPage: true });
+    });
+  });
+  document.getElementById("clearFilters").addEventListener("click", () => {
+    document.getElementById("range").value = "1h";
+    ["namespace", "search", "from", "to"].forEach((id) => {
+      document.getElementById(id).value = "";
+    });
+    void requestDataRefresh({ resetPage: true });
+  });
+  document.getElementById("refresh").addEventListener("click", () => void requestDataRefresh());
+  document.getElementById("exportCsv").addEventListener("click", () => exportData("csv"));
+  document.getElementById("exportJson").addEventListener("click", () => exportData("json"));
+  document.getElementById("clearChartFilter").addEventListener("click", () => showTimelineSelection(null));
+  document.getElementById("pageSize").addEventListener("change", (event) => {
+    state.pagination.limit = Number(event.target.value);
+    void requestDataRefresh({ resetPage: true });
+  });
+  document.getElementById("previousPage").addEventListener("click", () => {
+    state.pagination.offset = Math.max(0, state.pagination.offset - state.pagination.limit);
+    void requestDataRefresh();
+  });
+  document.getElementById("nextPage").addEventListener("click", () => {
+    state.pagination.offset += state.pagination.limit;
+    void requestDataRefresh();
+  });
+
+  const timelineCanvas = document.getElementById("timeline");
+  timelineCanvas.addEventListener("click", (event) => showTimelineSelection(findTimelineHit(event)));
+  timelineCanvas.addEventListener("mousemove", (event) => {
+    const hit = findTimelineHit(event);
+    timelineCanvas.style.cursor = hit ? "pointer" : "default";
+    timelineCanvas.title = hit ? describeTimelineHit(hit) : "";
+  });
+  timelineCanvas.addEventListener("mouseleave", () => {
+    timelineCanvas.style.cursor = "default";
+    timelineCanvas.title = "";
+  });
+
+  if ("ResizeObserver" in window) {
+    const observer = new ResizeObserver(scheduleTimelineRender);
+    observer.observe(timelineCanvas.parentElement || timelineCanvas);
+  } else {
+    window.addEventListener("resize", scheduleTimelineRender);
+  }
+  window.addEventListener("hashchange", updateNavigation);
+  const configuredRefreshInterval = Number(
+    document.querySelector('meta[name="app-refresh-interval"]')?.content
+  );
+  const refreshInterval = Number.isFinite(configuredRefreshInterval)
+    ? Math.max(5000, configuredRefreshInterval)
+    : 30000;
+  state.autoTimer = window.setInterval(() => {
+    if (!document.hidden) void requestDataRefresh();
+  }, refreshInterval);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void requestDataRefresh();
+  });
+  updateNavigation();
+  updatePagination();
+  void requestDataRefresh();
+}
+
+if (typeof window !== "undefined" && typeof document !== "undefined") {
+  initializeDashboard();
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    buildApiUrl,
+    encodeParams,
+    localTime,
+    plural,
+    sortNewestFirst,
+    text
+  };
+}

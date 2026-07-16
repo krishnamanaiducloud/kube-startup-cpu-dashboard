@@ -1,13 +1,17 @@
 // server.js
 const express = require("express");
-const bodyParser = require("body-parser");
 const cors = require("cors");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
 const path = require("path");
+const helmet = require("helmet");
+const { rateLimit } = require("express-rate-limit");
 
 const { createDatabase, positiveInteger } = require("./db");
 
 const app = express();
 app.disable("x-powered-by");
+app.enable("strict routing");
 
 // ==== CONFIG ====
 const PORT = process.env.PORT || 8080;
@@ -19,10 +23,27 @@ const RETENTION_INTERVAL_HOURS = positiveInteger(
 const BASE_PATH = normalizeBasePath(process.env.BASE_PATH || process.env.APP_BASE_PATH || "/");
 const JSON_BODY_LIMIT = process.env.JSON_BODY_LIMIT || "64kb";
 const MAX_EXPORT_ROWS = positiveInteger(process.env.MAX_EXPORT_ROWS, 10000);
+const MAX_API_ROWS = positiveInteger(process.env.MAX_API_ROWS, 200);
+const DEFAULT_API_ROWS = Math.min(
+  positiveInteger(process.env.DEFAULT_API_ROWS, 100),
+  MAX_API_ROWS
+);
+const RATE_LIMIT_WINDOW_MS = positiveInteger(process.env.RATE_LIMIT_WINDOW_MS, 60000);
+const READ_RATE_LIMIT_MAX = positiveInteger(process.env.READ_RATE_LIMIT_MAX, 600);
+// The ingester can legitimately emit a burst when attaching to an existing pod.
+// Keep this bounded, but deliberately much higher than the browser API budget.
+const INGEST_RATE_LIMIT_MAX = positiveInteger(process.env.INGEST_RATE_LIMIT_MAX, 12000);
+const UI_REFRESH_INTERVAL_MS = Math.max(
+  5000,
+  positiveInteger(process.env.UI_REFRESH_INTERVAL_MS, 30000)
+);
+const TRUST_PROXY_HOPS = nonNegativeInteger(process.env.TRUST_PROXY_HOPS, 0);
 const CORS_ORIGINS = String(process.env.CORS_ORIGINS || "")
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
+const PUBLIC_DIRECTORY = path.join(__dirname, "public");
+const INDEX_TEMPLATE = fs.readFileSync(path.join(PUBLIC_DIRECTORY, "index.html"), "utf8");
 
 let db;
 let server;
@@ -33,10 +54,57 @@ let startPromise;
 let stopPromise;
 
 // ==== MIDDLEWARE ====
-if (CORS_ORIGINS.length > 0) {
-  app.use(cors({ origin: CORS_ORIGINS }));
+if (TRUST_PROXY_HOPS > 0) {
+  app.set("trust proxy", TRUST_PROXY_HOPS);
 }
-app.use(bodyParser.json({ limit: JSON_BODY_LIMIT }));
+
+app.use((req, res, next) => {
+  const supplied = String(req.get("x-request-id") || "");
+  const requestId = /^[A-Za-z0-9._:-]{1,128}$/.test(supplied)
+    ? supplied
+    : crypto.randomUUID();
+  req.id = requestId;
+  res.locals.requestId = requestId;
+  res.setHeader("X-Request-ID", requestId);
+  res.setHeader("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()");
+  next();
+});
+
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      baseUri: ["'self'"],
+      connectSrc: ["'self'"],
+      fontSrc: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+      imgSrc: ["'self'", "data:"],
+      objectSrc: ["'none'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'"]
+    }
+  },
+  crossOriginEmbedderPolicy: false,
+  referrerPolicy: { policy: "no-referrer" }
+}));
+
+if (CORS_ORIGINS.length > 0) {
+  app.use(cors({
+    origin: CORS_ORIGINS,
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Accept", "Content-Type", "X-Request-ID"],
+    exposedHeaders: [
+      "RateLimit",
+      "RateLimit-Policy",
+      "X-Page-Limit",
+      "X-Page-Offset",
+      "X-Request-ID",
+      "X-Total-Count"
+    ]
+  }));
+}
+app.use(express.json({ limit: JSON_BODY_LIMIT, type: "application/json" }));
 app.use((error, req, res, next) => {
   if (error && error.type === "entity.too.large") {
     return res.status(413).json({ error: "Request body too large" });
@@ -47,20 +115,92 @@ app.use((error, req, res, next) => {
   return next(error);
 });
 app.use((req, res, next) => {
-  if (BASE_PATH !== "/" && req.path === BASE_PATH) {
-    return res.redirect(`${BASE_PATH}/`);
-  }
-  if (BASE_PATH !== "/" && req.url.startsWith(`${BASE_PATH}/`)) {
-    req.url = req.url.slice(BASE_PATH.length) || "/";
-  }
-  return next();
+  const started = process.hrtime.bigint();
+  res.once("finish", () => {
+    const durationMs = Number(process.hrtime.bigint() - started) / 1e6;
+    console.log(JSON.stringify({
+      level: "info",
+      message: "http_request",
+      requestId: req.id,
+      method: req.method,
+      path: req.originalUrl.split("?")[0],
+      status: res.statusCode,
+      durationMs: Number(durationMs.toFixed(2))
+    }));
+  });
+  next();
 });
-app.use(express.static(path.join(__dirname, "public")));
+
+const readLimiter = createRateLimiter(READ_RATE_LIMIT_MAX, "Browser API rate limit exceeded");
+const ingestLimiter = createRateLimiter(
+  INGEST_RATE_LIMIT_MAX,
+  "Ingestion rate limit exceeded; retry with backoff"
+);
+const router = express.Router();
+
+router.use((req, res, next) => {
+  if (req.path.startsWith("/api/")) {
+    res.setHeader("Cache-Control", "no-store");
+  }
+  next();
+});
+router.get(["/index.html", "/index-backup.html"], (req, res) => {
+  res.redirect(308, BASE_PATH === "/" ? "/" : `${BASE_PATH}/`);
+});
+router.use(express.static(PUBLIC_DIRECTORY, {
+  index: false,
+  maxAge: "1h",
+  etag: true,
+  fallthrough: true
+}));
 
 // ==== HELPERS ====
 function normalizeBasePath(value) {
-  if (!value || value === "/") return "/";
-  return "/" + String(value).trim().replace(/^\/+|\/+$/g, "");
+  const normalized = !value || String(value).trim() === "/"
+    ? "/"
+    : "/" + String(value).trim().replace(/^\/+|\/+$/g, "");
+  if (
+    normalized.includes("\\") ||
+    normalized.includes("//") ||
+    !/^\/(?:[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)?$/.test(normalized) ||
+    normalized.split("/").some((segment) => segment === "." || segment === "..")
+  ) {
+    throw new Error(`Invalid BASE_PATH: ${value}`);
+  }
+  return normalized;
+}
+
+function nonNegativeInteger(value, fallback) {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+function boundedInteger(value, fallback, maximum) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isInteger(parsed) || parsed < 0) return fallback;
+  return Math.min(parsed, maximum);
+}
+
+function renderIndex(basePath = BASE_PATH) {
+  basePath = normalizeBasePath(basePath);
+  const baseHref = basePath === "/" ? "/" : `${basePath}/`;
+  return INDEX_TEMPLATE
+    .replaceAll("__APP_BASE_PATH__", basePath)
+    .replaceAll("__APP_BASE_HREF__", baseHref)
+    .replaceAll("__APP_REFRESH_INTERVAL_MS__", String(UI_REFRESH_INTERVAL_MS));
+}
+
+function createRateLimiter(max, message) {
+  return rateLimit({
+    windowMs: RATE_LIMIT_WINDOW_MS,
+    limit: max,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (req, res) => res.status(429).json({
+      error: message,
+      requestId: req.id
+    })
+  });
 }
 
 function firstDefined(...values) {
@@ -141,14 +281,85 @@ function csvCell(value) {
   return `"${text.replace(/"/g, '""')}"`;
 }
 
+function buildEventFilter(query = {}) {
+  const hasCustomRange = Boolean(query.from || query.to);
+  let { from, to } = parseRange(hasCustomRange ? "all" : query.range);
+  const customFrom = isoOrNull(query.from);
+  const customTo = isoOrNull(query.to);
+
+  if (query.from && !customFrom) {
+    throw Object.assign(new Error("Invalid from timestamp"), { statusCode: 400 });
+  }
+  if (query.to && !customTo) {
+    throw Object.assign(new Error("Invalid to timestamp"), { statusCode: 400 });
+  }
+  if (customFrom) from = customFrom;
+  if (customTo) to = customTo;
+  if (from && to && from > to) {
+    throw Object.assign(new Error("from must be earlier than to"), { statusCode: 400 });
+  }
+
+  const params = [];
+  const clauses = ["1=1"];
+  if (from) {
+    clauses.push("timestamp >= ?");
+    params.push(from.toISOString());
+  }
+  if (to) {
+    clauses.push("timestamp <= ?");
+    params.push(to.toISOString());
+  }
+
+  const namespace = String(query.namespace || "").trim();
+  if (namespace) {
+    if (namespace.length > 253) {
+      throw Object.assign(new Error("namespace filter is too long"), { statusCode: 400 });
+    }
+    clauses.push("namespace = ?");
+    params.push(namespace);
+  }
+
+  const search = String(query.search || "").trim();
+  if (search) {
+    if (search.length > 200) {
+      throw Object.assign(new Error("search filter is too long"), { statusCode: 400 });
+    }
+    const like = db.dialect === "postgres" ? "ILIKE" : "LIKE";
+    const columns = [
+      "boost_name",
+      "pod",
+      "container",
+      "event_type",
+      "source",
+      "reason",
+      "owner_name",
+      "image"
+    ];
+    clauses.push(`(${columns.map((column) => `${column} ${like} ? ESCAPE '\\'`).join(" OR ")})`);
+    const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+    params.push(...columns.map(() => pattern));
+  }
+
+  return { where: `WHERE ${clauses.join(" AND ")}`, params };
+}
+
+function sendApiError(req, res, error, fallback) {
+  const status = error.statusCode || 500;
+  if (status >= 500) console.error(`${fallback}:`, error);
+  return res.status(status).json({
+    error: status >= 500 ? fallback : error.message,
+    requestId: req.id
+  });
+}
+
 // ==== HEALTH ====
 // Liveness is process-only so a full volume does not cause a restart loop.
-app.get("/health/live", (req, res) => {
+router.get("/health/live", (req, res) => {
   res.json({ ok: true });
 });
 
 // Readiness is intentionally cheap; the summary endpoint scans stored data.
-app.get("/health/ready", async (req, res) => {
+router.get("/health/ready", async (req, res) => {
   if (shuttingDown) {
     return res.status(503).json({ ok: false, error: "Shutting down" });
   }
@@ -166,7 +377,7 @@ app.get("/health/ready", async (req, res) => {
 
 // ==== API: ingest events ====
 // You POST from your log parser / sidecar here.
-app.post("/api/boost-events", async (req, res) => {
+async function ingestBoostEvent(req, res) {
   const event = normalizeEvent(req.body || {});
   const {
     boostName,
@@ -226,52 +437,19 @@ app.post("/api/boost-events", async (req, res) => {
     console.error("DB insert error:", error);
     return res.status(500).json({ error: "DB insert failed" });
   }
-});
+}
+router.post("/api/boost-events", ingestLimiter, ingestBoostEvent);
 
 // ==== API: list events (with filters, search, time range) ====
-app.get("/api/boosts", async (req, res) => {
-  const {
-    range, // e.g. 5m, 1h, 3d
-    from: fromStr,
-    to: toStr,
-    search,
-    namespace
-  } = req.query;
-
-  let { from, to } = parseRange(range);
-  const customFrom = isoOrNull(fromStr);
-  const customTo = isoOrNull(toStr);
-
-  if (customFrom) from = customFrom;
-  if (customTo) to = customTo;
-
-  const params = [];
-  let where = "WHERE 1=1";
-
-  if (from) {
-    where += " AND timestamp >= ?";
-    params.push(from.toISOString());
-  }
-  if (to) {
-    where += " AND timestamp <= ?";
-    params.push(to.toISOString());
-  }
-
-  if (namespace) {
-    where += " AND namespace = ?";
-    params.push(namespace);
-  }
-
-  if (search) {
-    const like = db.dialect === "postgres" ? "ILIKE" : "LIKE";
-    where += ` AND (boost_name ${like} ? OR pod ${like} ? OR container ${like} ? ` +
-      `OR event_type ${like} ? OR source ${like} ? OR reason ${like} ? ` +
-      `OR owner_name ${like} ? OR image ${like} ?)`;
-    const pattern = `%${search}%`;
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
-  }
-
-  const sql = `
+router.get("/api/boosts", readLimiter, async (req, res) => {
+  try {
+    const { where, params } = buildEventFilter(req.query);
+    const limit = Math.max(
+      1,
+      boundedInteger(req.query.limit, DEFAULT_API_ROWS, MAX_API_ROWS)
+    );
+    const offset = boundedInteger(req.query.offset, 0, 1000000);
+    const sql = `
     SELECT
       id,
       event_uid,
@@ -297,44 +475,29 @@ app.get("/api/boosts", async (req, res) => {
     FROM boosts
     ${where}
     ORDER BY timestamp DESC
-    LIMIT 1000
+    LIMIT ? OFFSET ?
   `;
-
-  try {
-    return res.json(await db.all(sql, params));
+    const [rows, countRow] = await Promise.all([
+      db.all(sql, [...params, limit, offset]),
+      db.get(`SELECT COUNT(*) AS total FROM boosts ${where}`, params)
+    ]);
+    const total = Number(countRow?.total || 0);
+    res.setHeader("X-Total-Count", String(total));
+    res.setHeader("X-Page-Limit", String(limit));
+    res.setHeader("X-Page-Offset", String(offset));
+    if (String(req.query.includeTotal).toLowerCase() === "true") {
+      return res.json({ items: rows, total, limit, offset });
+    }
+    return res.json(rows);
   } catch (error) {
-    console.error("DB select error:", error);
-    return res.status(500).json({ error: "DB select failed" });
+    return sendApiError(req, res, error, "DB select failed");
   }
 });
 
 // ==== API: summary stats ====
-app.get("/api/stats/summary", async (req, res) => {
-  const { range, from: fromStr, to: toStr, namespace } = req.query;
-
-  let { from, to } = parseRange(range);
-  const customFrom = isoOrNull(fromStr);
-  const customTo = isoOrNull(toStr);
-
-  if (customFrom) from = customFrom;
-  if (customTo) to = customTo;
-
-  const params = [];
-  let where = "WHERE 1=1";
-
-  if (from) {
-    where += " AND timestamp >= ?";
-    params.push(from.toISOString());
-  }
-  if (to) {
-    where += " AND timestamp <= ?";
-    params.push(to.toISOString());
-  }
-  if (namespace) {
-    where += " AND namespace = ?";
-    params.push(namespace);
-  }
-
+router.get("/api/stats/summary", readLimiter, async (req, res) => {
+  try {
+    const { where, params } = buildEventFilter(req.query);
   const sql = `
     SELECT
       COUNT(*) AS total_events,
@@ -347,7 +510,6 @@ app.get("/api/stats/summary", async (req, res) => {
     ${where}
   `;
 
-  try {
     const row = await db.get(sql, params);
     return res.json(row || {
       total_events: 0,
@@ -358,12 +520,11 @@ app.get("/api/stats/summary", async (req, res) => {
       latest_event: null
     });
   } catch (error) {
-    console.error("DB summary error:", error);
-    return res.status(500).json({ error: "DB summary failed" });
+    return sendApiError(req, res, error, "DB summary failed");
   }
 });
 
-app.get("/api/meta/namespaces", async (req, res) => {
+router.get("/api/meta/namespaces", readLimiter, async (req, res) => {
   try {
     const rows = await db.all(
       "SELECT DISTINCT namespace FROM boosts WHERE namespace IS NOT NULL ORDER BY namespace ASC"
@@ -376,42 +537,15 @@ app.get("/api/meta/namespaces", async (req, res) => {
 });
 
 // ==== API: export ====
-app.get("/api/boosts/export", async (req, res) => {
+router.get("/api/boosts/export", readLimiter, async (req, res) => {
   const { format = "csv" } = req.query;
-  const { range, from: fromStr, to: toStr, search, namespace } = req.query;
-
-  let { from, to } = parseRange(range);
-  const customFrom = isoOrNull(fromStr);
-  const customTo = isoOrNull(toStr);
-
-  if (customFrom) from = customFrom;
-  if (customTo) to = customTo;
-
-  const params = [];
-  let where = "WHERE 1=1";
-
-  if (from) {
-    where += " AND timestamp >= ?";
-    params.push(from.toISOString());
+  let filter;
+  try {
+    filter = buildEventFilter(req.query);
+  } catch (error) {
+    return sendApiError(req, res, error, "DB export failed");
   }
-  if (to) {
-    where += " AND timestamp <= ?";
-    params.push(to.toISOString());
-  }
-
-  if (namespace) {
-    where += " AND namespace = ?";
-    params.push(namespace);
-  }
-
-  if (search) {
-    const like = db.dialect === "postgres" ? "ILIKE" : "LIKE";
-    where += ` AND (boost_name ${like} ? OR pod ${like} ? OR container ${like} ? ` +
-      `OR event_type ${like} ? OR source ${like} ? OR reason ${like} ? ` +
-      `OR owner_name ${like} ? OR image ${like} ?)`;
-    const pattern = `%${search}%`;
-    params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern);
-  }
+  const { where, params } = filter;
 
   const sql = `
     SELECT
@@ -517,6 +651,43 @@ app.get("/api/boosts/export", async (req, res) => {
     );
   }
   return res.send(lines.join("\n"));
+});
+
+router.get("/", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.type("html").send(renderIndex());
+});
+
+router.use((req, res) => {
+  if (req.path.startsWith("/api/")) {
+    return res.status(404).json({ error: "API endpoint not found", requestId: req.id });
+  }
+  return res.status(404).type("text").send("Not found");
+});
+
+if (BASE_PATH !== "/") {
+  app.get(BASE_PATH, (req, res) => res.redirect(308, `${BASE_PATH}/`));
+  // Backward-compatible internal aliases keep existing probes and log-ingester
+  // configuration working while browser/API traffic uses BASE_PATH.
+  app.get("/health/live", (req, res, next) => router.handle(req, res, next));
+  app.get("/health/ready", (req, res, next) => router.handle(req, res, next));
+  app.post("/api/boost-events", ingestLimiter, ingestBoostEvent);
+}
+app.use(BASE_PATH, router);
+
+app.use((req, res) => {
+  res.status(404).json({
+    error: BASE_PATH === "/"
+      ? "Not found"
+      : `Not found; dashboard is served at ${BASE_PATH}/`,
+    requestId: req.id
+  });
+});
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  console.error("Unhandled HTTP error:", error);
+  return res.status(500).json({ error: "Internal server error", requestId: req.id });
 });
 
 // ==== RETENTION JOB ====
@@ -680,12 +851,16 @@ if (require.main === module) {
 
 module.exports = {
   app,
+  boundedInteger,
+  buildEventFilter,
   csvCell,
   firstDefined,
   isoOrNull,
+  nonNegativeInteger,
   normalizeBasePath,
   normalizeEvent,
   parseRange,
+  renderIndex,
   runRetention,
   start,
   stop,

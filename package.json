@@ -6,13 +6,15 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test --test-concurrency=1",
+    "check:syntax": "node --check server.js && node --check public/app.js && node --check db/index.js && node --check db/sqlite.js && node --check db/sqlite-version.js && node --check db/postgres.js && node --check scripts/check-sqlite-version.js",
     "check:sqlite-version": "node scripts/check-sqlite-version.js",
-    "check": "node --check server.js && node --check db/index.js && node --check db/sqlite.js && node --check db/sqlite-version.js && node --check db/postgres.js && node --check scripts/check-sqlite-version.js && npm run check:sqlite-version && node --test --test-concurrency=1"
+    "check": "npm run check:syntax && npm run check:sqlite-version && npm test"
   },
   "dependencies": {
-    "body-parser": "2.3.0",
     "cors": "2.8.6",
     "express": "5.2.1",
+    "express-rate-limit": "8.5.2",
+    "helmet": "8.3.0",
     "pg": "8.22.0",
     "sqlite3": "6.0.1"
   },
