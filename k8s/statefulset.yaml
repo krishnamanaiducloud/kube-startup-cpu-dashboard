@@ -102,6 +102,18 @@ spec:
               value: "6"
             - name: MAX_EXPORT_ROWS
               value: "10000"
+            - name: MAX_API_ROWS
+              value: "200"
+            - name: DEFAULT_API_ROWS
+              value: "100"
+            - name: RATE_LIMIT_WINDOW_MS
+              value: "60000"
+            - name: READ_RATE_LIMIT_MAX
+              value: "600"
+            - name: INGEST_RATE_LIMIT_MAX
+              value: "12000"
+            - name: UI_REFRESH_INTERVAL_MS
+              value: "30000"
             - name: JSON_BODY_LIMIT
               value: 64kb
           ports:

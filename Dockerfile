@@ -16,6 +16,7 @@ RUN npm install --global "npm@${NPM_VERSION}" \
   && npm --version \
   && apk upgrade --no-cache \
   && apk add --no-cache \
+    c-ares \
     ca-certificates \
     g++ \
     make \
@@ -57,6 +58,7 @@ ENV APP_DIR=/opt/app \
 
 RUN apk upgrade --no-cache \
   && apk add --no-cache \
+    c-ares \
     ca-certificates \
     libstdc++ \
     "sqlite-libs>=3.53.0" \

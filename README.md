@@ -38,7 +38,15 @@ From another namespace, use
 | `PG_CONNECTION_TIMEOUT_MS` | `5000` | PostgreSQL connection acquisition timeout. |
 | `JSON_BODY_LIMIT` | `64kb` | Maximum JSON request-body size accepted by the API. |
 | `MAX_EXPORT_ROWS` | `10000` | Maximum rows returned by one JSON or CSV export. |
+| `MAX_API_ROWS` | `200` | Hard upper bound for one paginated events response. |
+| `DEFAULT_API_ROWS` | `100` | Default events page size; capped by `MAX_API_ROWS`. |
+| `BASE_PATH` | `/` | Valid URL path prefix such as `/boost-dashboard`; applies to the UI, static assets, and browser API. `APP_BASE_PATH` remains a compatibility alias. |
 | `CORS_ORIGINS` | empty | Comma-separated browser origins allowed by application-level CORS. Same-origin requests do not need it. |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | Window used by the in-memory API limiters. The SQLite deployment is a singleton, so one store covers the service. |
+| `READ_RATE_LIMIT_MAX` | `600` | Browser/API reads allowed per client IP per window. |
+| `INGEST_RATE_LIMIT_MAX` | `12000` | Event writes allowed per client IP per window. This intentionally permits log-ingester startup bursts while remaining bounded. |
+| `UI_REFRESH_INTERVAL_MS` | `30000` | Automatic browser refresh interval; values below five seconds are raised to five seconds. Polling pauses while the page is hidden. |
+| `TRUST_PROXY_HOPS` | `0` | Number of trusted reverse-proxy hops used to derive client IPs. The OpenShift Route overlay sets this to `1`; do not enable trust for untrusted direct traffic. |
 | `RETENTION_DAYS` | `30` | Delete older events; `0` disables retention. |
 | `RETENTION_INTERVAL_HOURS` | `6` | Retention check interval. |
 
@@ -146,11 +154,11 @@ container layer. Use SQLite's online backup facility. A raw file copy is safe
 only after all writers, including the retention job, are stopped and SQLite is
 closed; copying only a live `.db` file can omit rollback-journal state.
 
-The image declares UID/GID `1001:0`; the SQLite manifest intentionally runs it
-as `1001:1001` and uses `fsGroup: 1001` to make a standard Kubernetes PVC
-writable. On OpenShift clusters whose restricted SCC assigns an arbitrary UID,
-omit fixed `runAsUser`, `runAsGroup`, and `fsGroup` values and let the SCC assign
-allowed values, then verify `/data` is writable as the admitted identity.
+The image declares UID/GID `1001:0` and makes application/data paths writable
+to group `0`. The standard Kubernetes manifest uses explicit UID/GID and
+`fsGroup` settings for predictable PVC ownership. The OpenShift overlay removes
+those fixed IDs so the restricted SCC can assign an arbitrary UID and permitted
+supplemental group; verify `/data` is writable as the admitted identity.
 
 If the cluster is old enough not to recognize
 `persistentVolumeClaimRetentionPolicy`, remove that field; the traditional
@@ -209,20 +217,62 @@ responsibility of the external database service.
 
 ## Istio and OpenShift exposure
 
-`vs.yaml` is intentionally not part of either Kustomization because Istio is
-optional and the VirtualService belongs to `istio-system`. Replace its domain,
-gateway, path, and CORS origin placeholders before applying it. Its destination
-uses the `startup-boost-dashboard` compatibility Service. The example exposes
-only `GET` and `OPTIONS`; ingestion remains internal through `boost-dashboard`.
-The application has no built-in user authentication, so configure request
-authentication and authorization at the gateway before exposing dashboard
-data outside a trusted network.
+The `istio/virtualservice.yaml` overlay demonstrates `/boost-dashboard` prefix routing without
+rewriting the prefix. Replace its domain, gateway and CORS origin, configure a
+matching OIDC `RequestAuthentication`, then apply it with `oc apply -k istio`.
+It explicitly requests sidecar injection and denies browser traffic without a
+validated request principal. The example exposes only `GET` and `OPTIONS`;
+ingestion remains internal through `boost-dashboard`. A compatibility POST at
+`/api/boost-events` remains available internally when `BASE_PATH` is set so an
+existing log-ingester configuration does not break during rollout.
+The Istio policy permits that POST only from the mesh identity
+`cluster.local/ns/kube-startup-cpu-boost-system/sa/log-ingester`; inject the
+log-ingester into the mesh and update the trust domain, namespace, or account
+when they differ.
 
-On OpenShift, either mode can instead be exposed through the canonical Service:
+For the production SQLite deployment on OpenShift, first replace the example
+image repository in `openshift/kustomization.yaml` with an immutable image
+tag or digest, then render and apply the overlay:
 
 ```sh
-oc -n kube-startup-cpu-boost-system expose service/boost-dashboard
+oc kustomize openshift
+oc apply -k openshift
+oc -n kube-startup-cpu-boost-system rollout status statefulset/startup-boost-dashboard
+oc -n kube-startup-cpu-boost-system get route/startup-boost-dashboard
 ```
+
+The overlay retains exactly one SQLite pod and its `ReadWriteOnce` PVC, removes
+fixed user/group IDs for restricted SCC admission, configures
+`BASE_PATH=/boost-dashboard`, uses prefixed probes, and adds an edge-TLS Route
+plus an ingress NetworkPolicy. The Route reaches only the bundled
+`oauth2-proxy` v7.15.3 sidecar; it cannot bypass OIDC to the dashboard port.
+Register an OIDC callback at `/boost-dashboard/oauth2/callback`, then create
+`boost-dashboard-oauth` from a secret manager using the required keys shown in
+`openshift/oauth2-proxy-secret.example.yaml`. Use the same random cookie secret
+for all replicas. The policy preserves same-namespace direct access for
+log-ingester and allows the `openshift-ingress` namespace to reach only the
+proxy port. If your router namespace/label differs, update that selector.
+
+The dashboard remains a singleton because SQLite has one writer and one PVC.
+That does not prevent the controller, log ingester, or other stateless
+components from running multiple replicas when their own leader-election or
+deduplication rules permit it. Scaling the dashboard itself requires moving its
+database mode to PostgreSQL; leader election or Service affinity cannot make a
+shared SQLite file horizontally safe.
+
+## UI behavior
+
+The dependency-free browser UI works at `/` or the configured `BASE_PATH` and
+uses relative, same-origin APIs. Reads are paginated and report the total match
+count; summary, table, chart page and exports use the same range, namespace and
+search filters. A custom `from` or `to` timestamp replaces the preset range.
+Refreshes are serialized, an obsolete request is aborted, and a failed refresh
+keeps the last successful data visible with a stale warning. The visual canvas
+timeline has a keyboard-operable table alternative.
+
+Responses include a request ID and Helmet security headers. API responses are
+`no-store`; static assets use one-hour revalidation caching. The UI contains no
+inline scripts or event handlers, allowing a restrictive self-only CSP.
 
 ## Tests
 
