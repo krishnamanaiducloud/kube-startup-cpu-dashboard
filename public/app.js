@@ -570,6 +570,8 @@ function setLoadStatus(kind, message) {
   const status = document.getElementById("loadStatus");
   status.className = `status-banner ${kind}`;
   status.textContent = message;
+  const loadbar = document.getElementById("loadbar");
+  if (loadbar) loadbar.hidden = kind !== "loading";
 }
 
 async function loadDataOnce() {
