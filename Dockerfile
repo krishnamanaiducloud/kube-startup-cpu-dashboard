@@ -1,10 +1,12 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-ARG GO_IMAGE=golang:1.26.5-alpine3.24@sha256:0178a641fbb4858c5f1b48e34bdaabe0350a330a1b1149aabd498d0699ff5fb2
-ARG ALPINE_IMAGE=alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev
+ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest
 
 FROM ${GO_IMAGE} AS build
+
+USER root
 
 WORKDIR /src
 
@@ -24,7 +26,7 @@ RUN go build -trimpath \
 # ============================
 # 2. PREP STAGE (FOR PERMISSIONS)
 # ============================
-FROM ${ALPINE_IMAGE} AS prep
+FROM ${BASE_IMAGE} AS prep
 
 WORKDIR /opt/app
 
@@ -38,7 +40,7 @@ RUN chgrp -R 0 /opt/app /certs && \
 # ============================
 # 3. RUNTIME STAGE (DISTROLESS)
 # ============================
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:f7f8f729987ad0fdf6b05eeeae94b26e6a0f613bdf46feea7fc40f7bd72953e6
+FROM cgr.dev/chainguard/static:latest
 
 WORKDIR /opt/app
 
