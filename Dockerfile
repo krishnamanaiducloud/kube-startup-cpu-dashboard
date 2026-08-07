@@ -1,14 +1,16 @@
 # syntax=docker/dockerfile:1.7
 #
-# Production image: Alpine, OpenShift-compatible, npm/yarn removed from runtime.
+# Production image: Chainguard/Wolfi, OpenShift-compatible, npm removed from runtime.
 # Build:
 #   docker build -t startup-cpu-boost-dashboard:prod .
 
-ARG NODE_IMAGE=node:26.6.0-alpine3.24@sha256:a4fb14143ee24c038c851864fe85fd90f9121abc8fdca3092798bcc02e06b1d8
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev
 ARG NPM_VERSION=12.0.2
 
 FROM ${NODE_IMAGE} AS deps
 ARG NPM_VERSION
+
+USER root
 
 WORKDIR /opt/app
 
@@ -16,8 +18,7 @@ RUN npm install --global "npm@${NPM_VERSION}" \
   && npm --version \
   && apk upgrade --no-cache \
   && apk add --no-cache \
-    c-ares \
-    ca-certificates \
+    ca-certificates-bundle \
     g++ \
     make \
     python3 \
@@ -51,6 +52,8 @@ RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
 
 FROM ${NODE_IMAGE} AS runtime
 
+USER root
+
 ENV APP_DIR=/opt/app \
     DATA_DIR=/data \
     NODE_ENV=production \
@@ -58,37 +61,25 @@ ENV APP_DIR=/opt/app \
 
 RUN apk upgrade --no-cache \
   && apk add --no-cache \
-    c-ares \
-    ca-certificates \
+    ca-certificates-bundle \
     libstdc++ \
     "sqlite-libs>=3.53.0" \
-  && rm -rf \
-    /opt/yarn \
-    /opt/yarn-v* \
-    /usr/local/lib/node_modules/npm \
-    /usr/local/lib/node_modules/corepack \
-    /usr/local/bin/npm \
-    /usr/local/bin/npx \
-    /usr/local/bin/corepack \
-    /usr/local/bin/yarn \
-    /usr/local/bin/yarnpkg \
-  && addgroup -g 1001 appuser \
-  && adduser -D -u 1001 -G appuser appuser \
-  && adduser appuser root
+  && apk del --no-cache npm \
+  && rm -rf /root/.npm /var/cache/apk/*
 
 WORKDIR ${APP_DIR}
 
-COPY --from=deps --chown=1001:0 /opt/app/node_modules ./node_modules
-COPY --from=deps --chown=1001:0 /opt/app/server.js ./
-COPY --from=deps --chown=1001:0 /opt/app/db ./db
-COPY --from=deps --chown=1001:0 /opt/app/public ./public
-COPY --from=deps --chown=1001:0 /data /data
+COPY --from=deps --chown=65532:0 /opt/app/node_modules ./node_modules
+COPY --from=deps --chown=65532:0 /opt/app/server.js ./
+COPY --from=deps --chown=65532:0 /opt/app/db ./db
+COPY --from=deps --chown=65532:0 /opt/app/public ./public
+COPY --from=deps --chown=65532:0 /data /data
 
-USER 1001:0
+USER 65532:0
 
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
-CMD ["node", "server.js"]
+CMD ["server.js"]
