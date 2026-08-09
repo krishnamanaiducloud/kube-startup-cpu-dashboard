@@ -19,8 +19,7 @@ RUN npm install --global "npm@${NPM_VERSION}" \
   && apk upgrade --no-cache \
   && apk add --no-cache \
     ca-certificates-bundle \
-    g++ \
-    make \
+    build-base \
     python3 \
     "sqlite-dev>=3.53.0"
 
