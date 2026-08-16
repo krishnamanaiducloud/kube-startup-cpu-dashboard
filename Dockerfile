@@ -4,7 +4,7 @@
 # Build:
 #   docker build -t startup-cpu-boost-dashboard:prod .
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:39708a466eb9e1c4a49abc6931dc8aaf8d3d4565fe6977a53bff0ce1c357a405
 ARG NPM_VERSION=12.0.2
 
 FROM ${NODE_IMAGE} AS deps
@@ -14,14 +14,15 @@ USER root
 
 WORKDIR /opt/app
 
-RUN npm install --global "npm@${NPM_VERSION}" \
-  && npm --version \
-  && apk upgrade --no-cache \
+RUN apk upgrade --no-cache \
   && apk add --no-cache \
     ca-certificates-bundle \
     build-base \
     python3 \
-    "sqlite-dev>=3.53.0"
+    "sqlite-dev>=3.52.0"
+
+RUN npm install --global "npm@${NPM_VERSION}" \
+  && npm --version
 
 COPY package*.json ./
 COPY db/sqlite-version.js ./db/sqlite-version.js
@@ -62,7 +63,7 @@ RUN apk upgrade --no-cache \
   && apk add --no-cache \
     ca-certificates-bundle \
     libstdc++ \
-    "sqlite-libs>=3.53.0" \
+    "sqlite-libs>=3.52.0" \
   && apk del --no-cache npm \
   && rm -rf /root/.npm /var/cache/apk/*
 
