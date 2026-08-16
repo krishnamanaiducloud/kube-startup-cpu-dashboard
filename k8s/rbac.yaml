@@ -2,6 +2,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: log-ingester
+  namespace: kube-startup-cpu-boost-system
   labels:
     app.kubernetes.io/name: log-ingester
 ---
@@ -9,6 +10,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: log-ingester
+  namespace: kube-startup-cpu-boost-system
   labels:
     app.kubernetes.io/name: log-ingester
 rules:
@@ -42,11 +44,13 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: log-ingester
+  namespace: kube-startup-cpu-boost-system
   labels:
     app.kubernetes.io/name: log-ingester
 subjects:
   - kind: ServiceAccount
     name: log-ingester
+    namespace: kube-startup-cpu-boost-system
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
