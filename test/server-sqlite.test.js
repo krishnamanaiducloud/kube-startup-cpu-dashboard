@@ -37,6 +37,22 @@ test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
     "camera=(), geolocation=(), microphone=(), payment=(), usb=()"
   );
 
+  const validationErrors = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => validationErrors.push(args);
+  try {
+    const proxied = await fetch(`${base}/api/boosts`, {
+      headers: {
+        Forwarded: "for=192.0.2.10;proto=https",
+        "X-Forwarded-For": "192.0.2.10"
+      }
+    });
+    assert.equal(proxied.status, 200);
+  } finally {
+    console.error = originalConsoleError;
+  }
+  assert.deepEqual(validationErrors, []);
+
   const index = await fetch(`${base}/`);
   const indexHtml = await index.text();
   assert.equal(index.status, 200);

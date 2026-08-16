@@ -5,7 +5,7 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("path");
 const helmet = require("helmet");
-const { rateLimit } = require("express-rate-limit");
+const { ipKeyGenerator, rateLimit } = require("express-rate-limit");
 
 const { createDatabase, positiveInteger } = require("./db");
 
@@ -194,6 +194,10 @@ function createRateLimiter(max, message) {
   return rateLimit({
     windowMs: RATE_LIMIT_WINDOW_MS,
     limit: max,
+    // Use Express's resolved client address explicitly. This preserves the
+    // configured trust-proxy boundary while avoiding header-validation noise
+    // when an upstream proxy supplies Forwarded headers that are not trusted.
+    keyGenerator: (req) => ipKeyGenerator(req.ip),
     standardHeaders: "draft-8",
     legacyHeaders: false,
     handler: (req, res) => res.status(429).json({
