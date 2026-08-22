@@ -1,23 +1,28 @@
-# syntax=docker/dockerfile:1.7
 #
 # Production image: Chainguard/Wolfi, OpenShift-compatible, npm removed from runtime.
 # Build:
 #   docker build -t startup-cpu-boost-dashboard:prod .
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:39708a466eb9e1c4a49abc6931dc8aaf8d3d4565fe6977a53bff0ce1c357a405
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:3e17362ebc0747052497d6ee6d8969d3b770b8261b0d15b386726eb57e05e92c
 ARG NPM_VERSION=12.0.2
+ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
 
 FROM ${NODE_IMAGE} AS deps
 ARG NPM_VERSION
+ARG WOLFI_REPO_DIGEST
 
 USER root
 
 WORKDIR /opt/app
 
-RUN apk upgrade --no-cache \
+COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
+RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
+  && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
+  && sed -i 's#https://apk.cgr.dev/chainguard#https://packages.wolfi.dev/os#g' /etc/apk/repositories \
   && apk add --no-cache \
     ca-certificates-bundle \
     build-base \
+    libuv-dev \
     python3 \
     "sqlite-dev>=3.52.0"
 
@@ -27,9 +32,11 @@ RUN npm install --global "npm@${NPM_VERSION}" \
 COPY package*.json ./
 COPY db/sqlite-version.js ./db/sqlite-version.js
 COPY scripts/check-sqlite-version.js ./scripts/check-sqlite-version.js
-RUN npm_config_build_from_source=true \
+RUN --mount=type=cache,target=/root/.npm \
+    npm_config_build_from_source=true \
     npm_config_sqlite=/usr \
-    npm ci --omit=dev \
+    npm_config_nodedir=/usr \
+    npm ci --omit=dev --no-audit --no-fund --prefer-offline \
   && MINIMUM_SQLITE_VERSION_EXCLUSIVE=3.52.0 npm run check:sqlite-version \
   && readelf -d node_modules/sqlite3/build/Release/node_sqlite3.node \
     | grep -q 'Shared library: \[libsqlite3.so.0\]' \
@@ -51,6 +58,7 @@ RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
   && chmod -R g=u "${APP_DIR}" "${DATA_DIR}"
 
 FROM ${NODE_IMAGE} AS runtime
+ARG WOLFI_REPO_DIGEST
 
 USER root
 
@@ -59,7 +67,10 @@ ENV APP_DIR=/opt/app \
     NODE_ENV=production \
     PORT=8080
 
-RUN apk upgrade --no-cache \
+COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
+RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
+  && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
+  && sed -i 's#https://apk.cgr.dev/chainguard#https://packages.wolfi.dev/os#g' /etc/apk/repositories \
   && apk add --no-cache \
     ca-certificates-bundle \
     libstdc++ \
