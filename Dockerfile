@@ -1,8 +1,8 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:3e9fd37454302e8a618bba86f59ce4c4bd8ae108e2bcf0bbb188a4252903b51e
-ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:03c6561658909fc4eadd0b2dc717375df40a22cc05455b8f82f1f1974e7e4427
+ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:87745a352b1d13ef5d36b894aa511eda59e93c1b2ddbfb48628c93637596c738
+ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:918a593b8268c222afd4e2c4f06860ac984e60719b4697e4c71d796bc8fcd042
 
 FROM ${GO_IMAGE} AS build
 
@@ -10,9 +10,11 @@ USER root
 
 WORKDIR /src
 
+ARG GOPROXY=https://proxy.golang.org,direct
 ENV CGO_ENABLED=0 \
     GOOS=linux \
-    GOARCH=amd64
+    GOARCH=amd64 \
+    GOPROXY=${GOPROXY}
 
 COPY go.mod go.sum ./
 RUN go mod download && go mod verify
@@ -40,7 +42,7 @@ RUN chgrp -R 0 /opt/app /certs && \
 # ============================
 # 3. RUNTIME STAGE (DISTROLESS)
 # ============================
-FROM cgr.dev/chainguard/static:latest@sha256:96d02f455d5a73b817c0602910748609cf8471b1cc9522f78c75cedb1f67d072
+FROM cgr.dev/chainguard/static:latest@sha256:f51c2493951313c3ad4069080b2814ffb6ed6fe3909dabeb84a9482f42d5600b
 
 WORKDIR /opt/app
 

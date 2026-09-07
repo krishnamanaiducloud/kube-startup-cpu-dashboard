@@ -263,7 +263,9 @@ func parseLogLine(line string) *BoostEvent {
 	}
 
 	logger := stringField(raw, "logger")
-	msg := strings.ToLower(stringField(raw, "message"))
+	// controller-runtime's JSON encoder uses "msg" by default, while older
+	// kube-startup-cpu-boost configurations used "message".
+	msg := strings.ToLower(firstNonEmpty(stringField(raw, "message"), stringField(raw, "msg")))
 
 	//
 	// ---- INCREASE EVENT ----
@@ -300,7 +302,7 @@ func parseLogLine(line string) *BoostEvent {
 	//
 	if (strings.Contains(logger, "boost-manager") ||
 		strings.Contains(logger, "boost")) &&
-		strings.Contains(msg, "revert") {
+		strings.Contains(msg, "reverted successfully") {
 
 		ts := firstNonEmpty(stringField(raw, "time"), stringField(raw, "timestamp"), stringField(raw, "ts"))
 		if ts == "" {

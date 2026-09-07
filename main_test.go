@@ -77,6 +77,24 @@ func TestParseRevertUsesActualFieldsAndPodLevelContainer(t *testing.T) {
 	}
 }
 
+func TestParseRevertSupportsControllerRuntimeMsgField(t *testing.T) {
+	line := `{"logger":"boost","msg":"pod resources reverted successfully","name":"boost-a","namespace":"workloads","pod":"pod-a","ts":"2026-07-15T04:00:00Z"}`
+	ev := parseLogLine(line)
+	if ev == nil {
+		t.Fatal("expected revert event")
+	}
+	if ev.BoostName != "boost-a" || ev.Namespace != "workloads" || ev.Pod != "pod-a" || ev.EventType != "revert" {
+		t.Fatalf("unexpected event: %#v", ev)
+	}
+}
+
+func TestParseRevertIgnoresIntermediateControllerLogWithoutPod(t *testing.T) {
+	line := `{"logger":"boost","msg":"reverting pod resources","name":"boost-a","namespace":"workloads","ts":"2026-07-15T04:00:00Z"}`
+	if ev := parseLogLine(line); ev != nil {
+		t.Fatalf("intermediate log must not become an event: %#v", ev)
+	}
+}
+
 func TestStringFieldDoesNotReturnNilMarker(t *testing.T) {
 	raw := map[string]interface{}{
 		"missingValue": nil,
