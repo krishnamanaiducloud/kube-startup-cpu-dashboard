@@ -299,8 +299,11 @@ h2 {
   max-width: none;
 }
 
-.clear-filters {
+.filter-actions {
+  display: flex;
+  gap: 8px;
   align-self: end;
+  flex: 0 0 auto;
 }
 
 label {
@@ -1087,4 +1090,3 @@ tbody tr:nth-child(even) {
     color: #93c5fd;
   }
 }
-

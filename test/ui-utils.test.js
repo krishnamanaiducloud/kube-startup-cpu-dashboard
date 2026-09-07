@@ -43,6 +43,7 @@ test("dashboard markup contains keyboard and non-canvas alternatives", () => {
   assert.match(html, /id="timelineDataBody"/);
   assert.match(html, /id="previousPage"/);
   assert.match(html, /id="nextPage"/);
+  assert.match(html, /id="applyFilters" type="submit">Apply filters<\/button>/);
   assert.match(html, /<caption class="visually-hidden">/);
   assert.doesNotMatch(html, /\sonclick=/i);
 });

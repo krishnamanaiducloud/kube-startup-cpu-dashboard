@@ -89,7 +89,10 @@
           <span>To</span>
           <input id="to" type="datetime-local" />
         </label>
-        <button class="button ghost clear-filters" id="clearFilters" type="button">Clear filters</button>
+        <div class="filter-actions">
+          <button class="button primary" id="applyFilters" type="submit">Apply filters</button>
+          <button class="button ghost" id="clearFilters" type="button">Clear filters</button>
+        </div>
       </form>
 
       <section class="metrics-grid" id="overview" aria-label="Summary">

@@ -693,7 +693,10 @@ function debounceFilterRefresh() {
 }
 
 function initializeDashboard() {
-  document.getElementById("filters").addEventListener("submit", (event) => event.preventDefault());
+  document.getElementById("filters").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void requestDataRefresh({ resetPage: true });
+  });
   document.getElementById("range").addEventListener("change", () => {
     document.getElementById("from").value = "";
     document.getElementById("to").value = "";
