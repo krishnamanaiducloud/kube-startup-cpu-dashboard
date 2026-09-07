@@ -77,6 +77,18 @@ func TestParseRevertUsesActualFieldsAndPodLevelContainer(t *testing.T) {
 	}
 }
 
+func TestParseIncreaseSupportsLatestStructuredLog(t *testing.T) {
+	line := `{"logger":"boost-pod-webhook.boost","msg":"calculated increased container resources","name":"boost-a","object":{"name":"pod-a","namespace":"workloads"},"container":"app","cpuRequests":"100m","cpuLimits":"200m","newCpuRequests":"500m","newCpuLimits":"<removed>","ts":"2026-07-15T04:00:00Z"}`
+	ev := parseLogLine(line)
+	if ev == nil {
+		t.Fatal("expected increase event")
+	}
+	if ev.Namespace != "workloads" || ev.Pod != "pod-a" || ev.Container != "app" ||
+		ev.CPURequestsBefore != "100m" || ev.CPURequestsAfter != "500m" || ev.CPULimitsAfter != "unlimited" {
+		t.Fatalf("unexpected event: %#v", ev)
+	}
+}
+
 func TestParseRevertSupportsControllerRuntimeMsgField(t *testing.T) {
 	line := `{"logger":"boost","msg":"pod resources reverted successfully","name":"boost-a","namespace":"workloads","pod":"pod-a","ts":"2026-07-15T04:00:00Z"}`
 	ev := parseLogLine(line)

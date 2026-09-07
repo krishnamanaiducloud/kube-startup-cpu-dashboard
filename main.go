@@ -201,6 +201,14 @@ type BoostEvent struct {
 	CPULimitsBefore   string `json:"cpuLimitsBefore,omitempty"`
 	CPURequestsAfter  string `json:"cpuRequestsAfter,omitempty"`
 	CPULimitsAfter    string `json:"cpuLimitsAfter,omitempty"`
+	Source            string `json:"source,omitempty"`
+	PodUID            string `json:"podUid,omitempty"`
+	NodeName          string `json:"nodeName,omitempty"`
+	OwnerKind         string `json:"ownerKind,omitempty"`
+	OwnerName         string `json:"ownerName,omitempty"`
+	PodPhase          string `json:"podPhase,omitempty"`
+	Image             string `json:"image,omitempty"`
+	BoostTimestamp    string `json:"boostTimestamp,omitempty"`
 	Timestamp         string `json:"timestamp"`
 }
 
@@ -251,6 +259,18 @@ func extractObjectName(raw map[string]interface{}) string {
 	return stringField(obj, "name")
 }
 
+func extractObjectNamespace(raw map[string]interface{}) string {
+	objRaw, ok := raw["object"]
+	if !ok {
+		return ""
+	}
+	obj, ok := objRaw.(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	return stringField(obj, "namespace")
+}
+
 func parseLogLine(line string) *BoostEvent {
 	line = strings.TrimSpace(line)
 	if line == "" || !strings.HasPrefix(line, "{") {
@@ -286,7 +306,7 @@ func parseLogLine(line string) *BoostEvent {
 		return &BoostEvent{
 			EventType:         "increase",
 			BoostName:         firstNonEmpty(stringField(raw, "boost"), stringField(raw, "name")),
-			Namespace:         stringField(raw, "namespace"),
+			Namespace:         firstNonEmpty(stringField(raw, "namespace"), extractObjectNamespace(raw)),
 			Pod:               podName,
 			Container:         stringField(raw, "container"),
 			CPURequestsBefore: stringField(raw, "cpuRequests"),
@@ -391,6 +411,8 @@ type logTailer struct {
 	mu         sync.Mutex
 	running    map[string]struct{}
 	wg         sync.WaitGroup
+	eventMu    sync.Mutex
+	increases  map[string]BoostEvent
 }
 
 func newLogTailer(cfg Config, client kubernetes.Interface, dispatcher *eventDispatcher) *logTailer {
@@ -399,6 +421,7 @@ func newLogTailer(cfg Config, client kubernetes.Interface, dispatcher *eventDisp
 		client:     client,
 		dispatcher: dispatcher,
 		running:    make(map[string]struct{}),
+		increases:  make(map[string]BoostEvent),
 	}
 }
 
@@ -520,13 +543,15 @@ func (t *logTailer) tailPodLogs(ctx context.Context, podName, podUID string) {
 		if ev.Timestamp == "" {
 			ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
 		}
-		ev.EventUID = eventUID(t.cfg.KSCBNamespace, podUID, t.cfg.ControllerContainer, line)
-		if err := validateBoostEvent(ev); err != nil {
-			log.Printf("WARN: ignoring malformed event from %s/%s: %v", t.cfg.KSCBNamespace, podName, err)
-			continue
-		}
-		if err := t.dispatcher.Enqueue(ctx, ev); err != nil {
-			return
+		for _, enriched := range t.enrichEvent(ctx, ev) {
+			enriched.EventUID = eventUID(t.cfg.KSCBNamespace, podUID, t.cfg.ControllerContainer, line+"\x00"+enriched.Container)
+			if err := validateBoostEvent(enriched); err != nil {
+				log.Printf("WARN: ignoring malformed event from %s/%s: %v", t.cfg.KSCBNamespace, podName, err)
+				continue
+			}
+			if err := t.dispatcher.Enqueue(ctx, enriched); err != nil {
+				return
+			}
 		}
 	}
 
