@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -98,5 +99,57 @@ func TestEnrichIncreaseResolvesGeneratedPodName(t *testing.T) {
 	got := tailer.enrichEvent(context.Background(), event)
 	if len(got) != 1 || got[0].Pod != "web-abc" || got[0].PodUID != "generated-pod-uid" || got[0].Image != "registry.example/app:2" {
 		t.Fatalf("generated pod was not resolved and enriched: %#v", got)
+	}
+}
+
+func TestEnrichIncreaseAssignsBurstEventsToDistinctPodsAndReplaysSafely(t *testing.T) {
+	objects := make([]runtime.Object, 0, 3)
+	for i, name := range []string{"web-abc", "web-def", "web-ghi"} {
+		objects = append(objects, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name, Namespace: "apps", UID: types.UID("uid-" + name),
+				Labels: map[string]string{boostAnnotationKey: "startup"},
+				Annotations: map[string]string{boostAnnotationKey: fmt.Sprintf(
+					`{"state":"Active","timestamp":"2026-09-07T17:31:07.%dZ","initCPURequests":{"app":"100m"}}`,
+					i+1,
+				)},
+			},
+			Spec: corev1.PodSpec{Containers: []corev1.Container{{
+				Name: "app", Image: "registry.example/app:2",
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m")}},
+			}}},
+		})
+	}
+
+	tailer := newLogTailer(Config{}, fake.NewSimpleClientset(objects...), nil)
+	resolved := make(map[string]struct{})
+	var firstPod string
+	for i := 0; i < 3; i++ {
+		event := &BoostEvent{
+			EventUID: fmt.Sprintf("event-%d", i), BoostName: "startup", Namespace: "apps",
+			Container: "app", EventType: "increase", CPURequestsBefore: "100m",
+			CPURequestsAfter: "500m", Timestamp: "2026-09-07T17:31:07Z",
+		}
+		got := tailer.enrichEvent(context.Background(), event)
+		if len(got) != 1 || got[0].Pod == "" {
+			t.Fatalf("event %d was not resolved: %#v", i, got)
+		}
+		if _, duplicate := resolved[got[0].Pod]; duplicate {
+			t.Fatalf("pod %q was assigned to more than one admission event", got[0].Pod)
+		}
+		resolved[got[0].Pod] = struct{}{}
+		if i == 0 {
+			firstPod = got[0].Pod
+		}
+	}
+
+	replay := &BoostEvent{
+		EventUID: "event-0", BoostName: "startup", Namespace: "apps", Container: "app",
+		EventType: "increase", CPURequestsBefore: "100m", CPURequestsAfter: "500m",
+		Timestamp: "2026-09-07T17:31:07Z",
+	}
+	gotReplay := tailer.enrichEvent(context.Background(), replay)
+	if len(gotReplay) != 1 || gotReplay[0].Pod != firstPod {
+		t.Fatalf("replayed event resolved to %q, want original pod %q", gotReplay[0].Pod, firstPod)
 	}
 }

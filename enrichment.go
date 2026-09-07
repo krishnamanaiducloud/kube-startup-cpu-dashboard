@@ -144,7 +144,49 @@ func increasePodMatch(event *BoostEvent, pod *corev1.Pod) (time.Duration, bool) 
 	return delta, delta <= 2*time.Minute
 }
 
+func increaseAssignmentID(event *BoostEvent) string {
+	if event.EventUID != "" {
+		return event.EventUID
+	}
+	// Direct callers and tests may not have assigned the delivery UID yet.
+	return eventKey(
+		event.Namespace,
+		event.Timestamp+"\x00"+event.BoostName+"\x00"+event.CPURequestsBefore+"\x00"+event.CPURequestsAfter,
+		event.Container,
+	)
+}
+
+func (t *logTailer) assignedIncreasePod(event *BoostEvent) string {
+	t.eventMu.Lock()
+	defer t.eventMu.Unlock()
+	return t.increaseAssignments[increaseAssignmentID(event)]
+}
+
+func (t *logTailer) claimIncreasePod(event *BoostEvent, pod *corev1.Pod) bool {
+	assignmentID := increaseAssignmentID(event)
+	claimID := eventKey(event.Namespace, pod.Name, event.Container)
+
+	t.eventMu.Lock()
+	defer t.eventMu.Unlock()
+	if assigned := t.increaseAssignments[assignmentID]; assigned != "" {
+		return assigned == pod.Name
+	}
+	if owner := t.claimedIncreasePods[claimID]; owner != "" && owner != assignmentID {
+		return false
+	}
+	t.increaseAssignments[assignmentID] = pod.Name
+	t.claimedIncreasePods[claimID] = assignmentID
+	return true
+}
+
 func (t *logTailer) resolveIncreasePod(ctx context.Context, event *BoostEvent) *corev1.Pod {
+	if podName := t.assignedIncreasePod(event); podName != "" {
+		pod, err := t.client.CoreV1().Pods(event.Namespace).Get(ctx, podName, metav1.GetOptions{})
+		if err == nil {
+			return pod
+		}
+		return nil
+	}
 	selector := ""
 	if event.BoostName != "" {
 		selector = boostAnnotationKey + "=" + event.BoostName
@@ -152,15 +194,26 @@ func (t *logTailer) resolveIncreasePod(ctx context.Context, event *BoostEvent) *
 	for attempt := 0; attempt < increasePodResolutionAttempts; attempt++ {
 		pods, err := t.client.CoreV1().Pods(event.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 		if err == nil {
-			var best *corev1.Pod
-			bestDelta := time.Duration(1<<63 - 1)
+			type candidate struct {
+				pod   *corev1.Pod
+				delta time.Duration
+			}
+			candidates := make([]candidate, 0, len(pods.Items))
 			for i := range pods.Items {
-				if delta, ok := increasePodMatch(event, &pods.Items[i]); ok && delta < bestDelta {
-					best, bestDelta = &pods.Items[i], delta
+				if delta, ok := increasePodMatch(event, &pods.Items[i]); ok {
+					candidates = append(candidates, candidate{pod: &pods.Items[i], delta: delta})
 				}
 			}
-			if best != nil {
-				return best
+			sort.Slice(candidates, func(i, j int) bool {
+				if candidates[i].delta == candidates[j].delta {
+					return candidates[i].pod.Name < candidates[j].pod.Name
+				}
+				return candidates[i].delta < candidates[j].delta
+			})
+			for _, candidate := range candidates {
+				if t.claimIncreasePod(event, candidate.pod) {
+					return candidate.pod
+				}
 			}
 		} else {
 			log.Printf("WARN: listing candidate pods for increase enrichment in %s: %v", event.Namespace, err)

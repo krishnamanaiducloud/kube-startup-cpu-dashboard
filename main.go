@@ -410,15 +410,22 @@ type logTailer struct {
 	wg         sync.WaitGroup
 	eventMu    sync.Mutex
 	increases  map[string]BoostEvent
+	// increaseAssignments makes admission-log enrichment replay-safe, while
+	// claimedIncreasePods prevents a burst of pod creates from being attributed
+	// to the first boosted pod that becomes visible through the API.
+	increaseAssignments map[string]string
+	claimedIncreasePods map[string]string
 }
 
 func newLogTailer(cfg Config, client kubernetes.Interface, dispatcher *eventDispatcher) *logTailer {
 	return &logTailer{
-		cfg:        cfg,
-		client:     client,
-		dispatcher: dispatcher,
-		running:    make(map[string]struct{}),
-		increases:  make(map[string]BoostEvent),
+		cfg:                 cfg,
+		client:              client,
+		dispatcher:          dispatcher,
+		running:             make(map[string]struct{}),
+		increases:           make(map[string]BoostEvent),
+		increaseAssignments: make(map[string]string),
+		claimedIncreasePods: make(map[string]string),
 	}
 }
 
@@ -540,8 +547,14 @@ func (t *logTailer) tailPodLogs(ctx context.Context, podName, podUID string) {
 		if ev.Timestamp == "" {
 			ev.Timestamp = time.Now().UTC().Format(time.RFC3339)
 		}
+		// Increase logs from current controller versions do not contain the
+		// generated Pod name. Compute their stable identity before enrichment so
+		// retries and log replays resolve to the same Pod.
+		ev.EventUID = eventUID(t.cfg.KSCBNamespace, podUID, t.cfg.ControllerContainer, line+"\x00"+ev.Container)
 		for _, enriched := range t.enrichEvent(ctx, ev) {
-			enriched.EventUID = eventUID(t.cfg.KSCBNamespace, podUID, t.cfg.ControllerContainer, line+"\x00"+enriched.Container)
+			if enriched.Container != ev.Container {
+				enriched.EventUID = eventUID(t.cfg.KSCBNamespace, podUID, t.cfg.ControllerContainer, line+"\x00"+enriched.Container)
+			}
 			if err := validateBoostEvent(enriched); err != nil {
 				log.Printf("WARN: ignoring malformed event from %s/%s: %v", t.cfg.KSCBNamespace, podName, err)
 				continue
