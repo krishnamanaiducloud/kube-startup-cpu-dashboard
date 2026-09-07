@@ -290,13 +290,10 @@ func parseLogLine(line string) *BoostEvent {
 	//
 	// ---- INCREASE EVENT ----
 	//
-	if strings.Contains(logger, "boost-pod-webhook") &&
+	if (strings.Contains(logger, "boost-pod-webhook") || strings.Contains(logger, "admission.boost")) &&
 		strings.Contains(msg, "increased") {
 
 		podName := extractObjectName(raw)
-		if podName == "" {
-			podName = stringField(raw, "requestID")
-		}
 
 		ts := firstNonEmpty(stringField(raw, "time"), stringField(raw, "timestamp"), stringField(raw, "ts"))
 		if ts == "" {

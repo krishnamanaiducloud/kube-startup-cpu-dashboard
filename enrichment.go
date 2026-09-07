@@ -3,14 +3,18 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"sort"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const boostAnnotationKey = "autoscaling.x-k8s.io/startup-cpu-boost"
+
+const increasePodResolutionAttempts = 5
 
 type boostPodAnnotation struct {
 	State           string            `json:"state,omitempty"`
@@ -110,6 +114,68 @@ func findContainer(pod *corev1.Pod, name string) *corev1.Container {
 	return nil
 }
 
+func increasePodMatch(event *BoostEvent, pod *corev1.Pod) (time.Duration, bool) {
+	if event.BoostName != "" && pod.Labels[boostAnnotationKey] != event.BoostName {
+		return 0, false
+	}
+	container := findContainer(pod, event.Container)
+	annotation := parseBoostAnnotation(pod)
+	if container == nil || annotation == nil || annotation.State != "Active" {
+		return 0, false
+	}
+	if before := annotation.InitCPURequests[event.Container]; before != "" && event.CPURequestsBefore != "" && before != event.CPURequestsBefore {
+		return 0, false
+	}
+	if after := cpuValue(container.Resources.Requests); after != "" && event.CPURequestsAfter != "" && after != event.CPURequestsAfter {
+		return 0, false
+	}
+	eventTime, eventErr := time.Parse(time.RFC3339Nano, event.Timestamp)
+	boostTime, boostErr := time.Parse(time.RFC3339Nano, annotation.BoostTimestamp)
+	if eventErr != nil || boostErr != nil {
+		return 0, true
+	}
+	delta := boostTime.Sub(eventTime)
+	if delta < 0 {
+		delta = -delta
+	}
+	return delta, delta <= 2*time.Minute
+}
+
+func (t *logTailer) resolveIncreasePod(ctx context.Context, event *BoostEvent) *corev1.Pod {
+	selector := ""
+	if event.BoostName != "" {
+		selector = boostAnnotationKey + "=" + event.BoostName
+	}
+	for attempt := 0; attempt < increasePodResolutionAttempts; attempt++ {
+		pods, err := t.client.CoreV1().Pods(event.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
+		if err == nil {
+			var best *corev1.Pod
+			bestDelta := time.Duration(1<<63 - 1)
+			for i := range pods.Items {
+				if delta, ok := increasePodMatch(event, &pods.Items[i]); ok && delta < bestDelta {
+					best, bestDelta = &pods.Items[i], delta
+				}
+			}
+			if best != nil {
+				return best
+			}
+		} else {
+			log.Printf("WARN: listing candidate pods for increase enrichment in %s: %v", event.Namespace, err)
+			return nil
+		}
+		if attempt+1 < increasePodResolutionAttempts {
+			timer := time.NewTimer(200 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+		}
+	}
+	return nil
+}
+
 func (t *logTailer) rememberIncrease(event *BoostEvent) {
 	t.eventMu.Lock()
 	t.increases[eventKey(event.Namespace, event.Pod, event.Container)] = *event
@@ -133,7 +199,18 @@ func (t *logTailer) correlateRevert(event *BoostEvent) {
 }
 
 func (t *logTailer) enrichEvent(ctx context.Context, event *BoostEvent) []*BoostEvent {
-	pod, err := t.client.CoreV1().Pods(event.Namespace).Get(ctx, event.Pod, metav1.GetOptions{})
+	var pod *corev1.Pod
+	var err error
+	if event.EventType == "increase" && event.Pod == "" {
+		pod = t.resolveIncreasePod(ctx, event)
+		if pod == nil {
+			err = fmt.Errorf("matching newly boosted pod not found")
+		} else {
+			event.Pod = pod.Name
+		}
+	} else {
+		pod, err = t.client.CoreV1().Pods(event.Namespace).Get(ctx, event.Pod, metav1.GetOptions{})
+	}
 	if err != nil {
 		if event.EventType == "revert" && event.Container != "*" {
 			t.correlateRevert(event)

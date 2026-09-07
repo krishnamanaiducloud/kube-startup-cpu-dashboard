@@ -69,6 +69,7 @@ rules:
       - pods
     verbs:
       - get
+      - list
   - apiGroups:
       - apps
     resources:

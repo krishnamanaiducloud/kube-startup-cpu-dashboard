@@ -77,3 +77,26 @@ func TestContainerNamesUsesBoostAnnotation(t *testing.T) {
 		t.Fatalf("container names = %#v, want app only", names)
 	}
 }
+
+func TestEnrichIncreaseResolvesGeneratedPodName(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "web-abc", Namespace: "apps", UID: types.UID("generated-pod-uid"),
+			Labels:      map[string]string{boostAnnotationKey: "startup"},
+			Annotations: map[string]string{boostAnnotationKey: `{"state":"Active","timestamp":"2026-09-07T17:31:07Z","initCPURequests":{"app":"100m"}}`},
+		},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{
+			Name: "app", Image: "registry.example/app:2",
+			Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m")}},
+		}}},
+	}
+	tailer := newLogTailer(Config{}, fake.NewSimpleClientset(pod), nil)
+	event := &BoostEvent{
+		BoostName: "startup", Namespace: "apps", Container: "app", EventType: "increase",
+		CPURequestsBefore: "100m", CPURequestsAfter: "500m", Timestamp: "2026-09-07T17:31:07Z",
+	}
+	got := tailer.enrichEvent(context.Background(), event)
+	if len(got) != 1 || got[0].Pod != "web-abc" || got[0].PodUID != "generated-pod-uid" || got[0].Image != "registry.example/app:2" {
+		t.Fatalf("generated pod was not resolved and enriched: %#v", got)
+	}
+}

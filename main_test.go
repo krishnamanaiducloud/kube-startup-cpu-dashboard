@@ -78,7 +78,7 @@ func TestParseRevertUsesActualFieldsAndPodLevelContainer(t *testing.T) {
 }
 
 func TestParseIncreaseSupportsLatestStructuredLog(t *testing.T) {
-	line := `{"logger":"boost-pod-webhook.boost","msg":"calculated increased container resources","name":"boost-a","object":{"name":"pod-a","namespace":"workloads"},"container":"app","cpuRequests":"100m","cpuLimits":"200m","newCpuRequests":"500m","newCpuLimits":"<removed>","ts":"2026-07-15T04:00:00Z"}`
+	line := `{"logger":"admission.boost","message":"calculated increased container resources","name":"boost-a","object":{"name":"pod-a","namespace":"workloads"},"container":"app","cpuRequests":"100m","cpuLimits":"200m","newCpuRequests":"500m","newCpuLimits":"<removed>","time":"2026-07-15T04:00:00Z"}`
 	ev := parseLogLine(line)
 	if ev == nil {
 		t.Fatal("expected increase event")
@@ -86,6 +86,17 @@ func TestParseIncreaseSupportsLatestStructuredLog(t *testing.T) {
 	if ev.Namespace != "workloads" || ev.Pod != "pod-a" || ev.Container != "app" ||
 		ev.CPURequestsBefore != "100m" || ev.CPURequestsAfter != "500m" || ev.CPULimitsAfter != "unlimited" {
 		t.Fatalf("unexpected event: %#v", ev)
+	}
+}
+
+func TestParseAdmissionIncreaseDoesNotUseRequestIDAsPodName(t *testing.T) {
+	line := `{"logger":"admission.boost","message":"calculated increased container resources","object":{"name":"","namespace":"workloads"},"requestID":"55085ad3-7f02-4d3c-9309-2c7d3b350e90","name":"startup","namespace":"workloads","container":"app","cpuRequests":"15m","cpuLimits":"500m","newCpuRequests":"800m","newCpuLimits":"1"}`
+	ev := parseLogLine(line)
+	if ev == nil {
+		t.Fatal("expected increase event")
+	}
+	if ev.Pod != "" || ev.Container != "app" || ev.Namespace != "workloads" {
+		t.Fatalf("unexpected admission event: %#v", ev)
 	}
 }
 
