@@ -14,7 +14,10 @@ import (
 
 const boostAnnotationKey = "autoscaling.x-k8s.io/startup-cpu-boost"
 
-const increasePodResolutionAttempts = 5
+const (
+	increasePodResolutionAttempts = 40
+	increasePodResolutionInterval = 250 * time.Millisecond
+)
 
 type boostPodAnnotation struct {
 	State           string            `json:"state,omitempty"`
@@ -164,7 +167,7 @@ func (t *logTailer) resolveIncreasePod(ctx context.Context, event *BoostEvent) *
 			return nil
 		}
 		if attempt+1 < increasePodResolutionAttempts {
-			timer := time.NewTimer(200 * time.Millisecond)
+			timer := time.NewTimer(increasePodResolutionInterval)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -207,6 +210,7 @@ func (t *logTailer) enrichEvent(ctx context.Context, event *BoostEvent) []*Boost
 			err = fmt.Errorf("matching newly boosted pod not found")
 		} else {
 			event.Pod = pod.Name
+			log.Printf("Resolved admission increase to pod %s/%s container=%s", event.Namespace, event.Pod, event.Container)
 		}
 	} else {
 		pod, err = t.client.CoreV1().Pods(event.Namespace).Get(ctx, event.Pod, metav1.GetOptions{})

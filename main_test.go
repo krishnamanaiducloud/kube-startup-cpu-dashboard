@@ -90,12 +90,14 @@ func TestParseIncreaseSupportsLatestStructuredLog(t *testing.T) {
 }
 
 func TestParseAdmissionIncreaseDoesNotUseRequestIDAsPodName(t *testing.T) {
-	line := `{"logger":"admission.boost","message":"calculated increased container resources","object":{"name":"","namespace":"workloads"},"requestID":"55085ad3-7f02-4d3c-9309-2c7d3b350e90","name":"startup","namespace":"workloads","container":"app","cpuRequests":"15m","cpuLimits":"500m","newCpuRequests":"800m","newCpuLimits":"1"}`
+	line := `{"severity":"info","time":"2026-09-07T20:28:25Z","logger":"admission.boost","message":"calculated increased container resources","object":{"name":"","namespace":"dev-app-nexus"},"namespace":"dev-app-nexus","name":"","resource":{"group":"","version":"v1","resource":"pods"},"user":"system:serviceaccount:kube-system:replicaset-controller","requestID":"ac7588ab-92e4-4c82-9b26-880d016e6158","name":"startup-cpu-boost","namespace":"dev-app-nexus","container":"nexus-executor","cpuRequests":"15m","cpuLimits":"500m","newCpuRequests":"800m","newCpuLimits":"1"}`
 	ev := parseLogLine(line)
 	if ev == nil {
 		t.Fatal("expected increase event")
 	}
-	if ev.Pod != "" || ev.Container != "app" || ev.Namespace != "workloads" {
+	if ev.Pod != "" || ev.Container != "nexus-executor" || ev.Namespace != "dev-app-nexus" ||
+		ev.BoostName != "startup-cpu-boost" || ev.CPURequestsBefore != "15m" ||
+		ev.CPULimitsBefore != "500m" || ev.CPURequestsAfter != "800m" || ev.CPULimitsAfter != "1" {
 		t.Fatalf("unexpected admission event: %#v", ev)
 	}
 }
