@@ -383,7 +383,7 @@ router.get("/health/ready", async (req, res) => {
 // You POST from your log parser / sidecar here.
 async function ingestBoostEvent(req, res) {
   const event = normalizeEvent(req.body || {});
-  const {
+  let {
     boostName,
     namespace,
     pod,
@@ -409,6 +409,34 @@ async function ingestBoostEvent(req, res) {
   }
 
   try {
+    if (eventType === "revert") {
+      const increase = await db.get(
+        `SELECT cpu_requests_before, cpu_limits_before,
+                cpu_requests_after, cpu_limits_after,
+                source, pod_uid, node_name, owner_kind, owner_name,
+                pod_phase, image, boost_timestamp
+           FROM boosts
+          WHERE namespace = ? AND pod = ? AND container = ?
+            AND event_type = 'increase' AND timestamp <= ?
+          ORDER BY timestamp DESC, id DESC
+          LIMIT 1`,
+        [namespace, pod, container, ts.toISOString()]
+      );
+      if (increase) {
+        cpuRequestsBefore ||= increase.cpu_requests_after;
+        cpuLimitsBefore ||= increase.cpu_limits_after;
+        cpuRequestsAfter ||= increase.cpu_requests_before;
+        cpuLimitsAfter ||= increase.cpu_limits_before;
+        event.source ||= increase.source;
+        event.podUid ||= increase.pod_uid;
+        event.nodeName ||= increase.node_name;
+        event.ownerKind ||= increase.owner_kind;
+        event.ownerName ||= increase.owner_name;
+        event.podPhase ||= increase.pod_phase;
+        event.image ||= increase.image;
+        event.boostTimestamp ||= increase.boost_timestamp;
+      }
+    }
     const result = await db.insertEvent([
       event.eventUid || null,
       boostName,

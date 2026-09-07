@@ -1,5 +1,5 @@
 # Debug image: the scanned production image plus troubleshooting utilities.
-ARG PRODUCTION_IMAGE=mohankrishna999/kube-startup-cpu-metrics:v10
+ARG PRODUCTION_IMAGE=mohankrishna999/kube-startup-cpu-metrics:v11
 ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
 
 FROM ${PRODUCTION_IMAGE} AS debug

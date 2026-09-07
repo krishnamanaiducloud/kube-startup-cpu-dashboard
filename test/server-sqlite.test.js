@@ -95,27 +95,48 @@ test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
   assert.equal(events.length, 1);
   assert.equal(events[0].event_uid, "http-event-1");
 
+  const revertTimestamp = new Date(Date.now() + 1000).toISOString();
+  const reverted = await fetch(`${base}/api/boost-events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      eventUid: "http-event-2",
+      boostName: payload.boostName,
+      namespace: payload.namespace,
+      pod: payload.pod,
+      container: payload.container,
+      eventType: "revert",
+      timestamp: revertTimestamp
+    })
+  });
+  assert.equal(reverted.status, 200);
+  const correlatedEvents = await (await fetch(`${base}/api/boosts?search=example-boost`)).json();
+  const correlated = correlatedEvents.find((event) => event.event_type === "revert");
+  assert.ok(correlated);
+  assert.equal(correlated.cpu_requests_before, "500m");
+  assert.equal(correlated.cpu_requests_after, "100m");
+
   const eventPageResponse = await fetch(
     `${base}/api/boosts?includeTotal=true&limit=1&offset=0&search=example-boost`
   );
-  assert.equal(eventPageResponse.headers.get("x-total-count"), "1");
+  assert.equal(eventPageResponse.headers.get("x-total-count"), "2");
   assert.match(eventPageResponse.headers.get("ratelimit-policy"), /600/);
   assert.equal(eventPageResponse.headers.get("x-page-limit"), "1");
-  assert.deepEqual(await eventPageResponse.json(), {
-    items: events,
-    total: 1,
-    limit: 1,
-    offset: 0
-  });
+  const eventPage = await eventPageResponse.json();
+  assert.equal(eventPage.items.length, 1);
+  assert.equal(eventPage.items[0].event_uid, "http-event-2");
+  assert.equal(eventPage.total, 2);
+  assert.equal(eventPage.limit, 1);
+  assert.equal(eventPage.offset, 0);
 
   const summary = await (await fetch(`${base}/api/stats/summary`)).json();
   assert.deepEqual(summary, {
-    total_events: 1,
+    total_events: 2,
     unique_boosts: 1,
     unique_pods: 1,
     increase_events: 1,
-    revert_events: 0,
-    latest_event: timestamp
+    revert_events: 1,
+    latest_event: revertTimestamp
   });
 
   const filteredSummary = await (
@@ -138,8 +159,7 @@ test("HTTP API keeps its JSON contract in SQLite mode", async (t) => {
   const exportResponse = await fetch(`${base}/api/boosts/export?format=json`);
   assert.equal(exportResponse.headers.get("x-export-row-limit"), "10000");
   const exported = await exportResponse.json();
-  assert.equal(exported.length, 1);
-  assert.equal(exported[0].event_uid, "http-event-1");
+  assert.equal(exported.length, 2);
 
   const oversized = await fetch(`${base}/api/boost-events`, {
     method: "POST",
