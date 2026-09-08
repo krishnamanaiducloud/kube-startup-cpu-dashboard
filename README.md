@@ -59,12 +59,15 @@ The dashboard stores SQLite data in `/data/boost-metrics.db`. In Kubernetes,
 `/data` must be backed by persistent storage; otherwise the database uses the
 container's ephemeral filesystem and inserts can fail with `SQLITE_FULL`.
 
-The production and debug image builds compile `sqlite3@6.0.1` against Alpine's
-system SQLite instead of using the module's bundled SQLite 3.52.0. The Alpine
-3.24 package is currently SQLite 3.53.2. Each image build requires SQLite
+The production and debug image builds compile `sqlite3@6.0.1` against Wolfi's
+system SQLite instead of using the module's bundled SQLite 3.52.0. Each image
+build requires SQLite
 3.53.0 or newer, rejects the withdrawn 3.52.0 engine, and verifies that the
 native addon is dynamically linked to `libsqlite3.so.0`. Application startup
 also rejects any SQLite engine that is not strictly newer than 3.50.2.
+`prebuild-install` is needed only while installing `sqlite3`; after the verified
+source build completes, that EOL helper is removed and is not shipped in the
+runtime image.
 
 [`k8s/statefulset.yaml`](k8s/statefulset.yaml) creates one dashboard pod and a
 10 GiB `ReadWriteOnce` PVC from a `volumeClaimTemplate`. The whole `/data`

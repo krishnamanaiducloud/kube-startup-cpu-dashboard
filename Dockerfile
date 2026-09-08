@@ -40,6 +40,11 @@ RUN --mount=type=cache,target=/root/.npm \
   && MINIMUM_SQLITE_VERSION_EXCLUSIVE=3.52.0 npm run check:sqlite-version \
   && readelf -d node_modules/sqlite3/build/Release/node_sqlite3.node \
     | grep -q 'Shared library: \[libsqlite3.so.0\]' \
+  # sqlite3 invokes prebuild-install only while installing. The addon above is
+  # already compiled and verified, so do not copy this EOL build helper into
+  # the runtime image.
+  && rm -rf node_modules/prebuild-install \
+  && test ! -e node_modules/prebuild-install \
   && npm cache clean --force
 
 ENV APP_DIR=/opt/app \
@@ -49,7 +54,7 @@ ENV APP_DIR=/opt/app \
 
 WORKDIR ${APP_DIR}
 
-COPY package*.json server.js ./
+COPY package.json server.js ./
 COPY db ./db
 COPY public ./public
 
