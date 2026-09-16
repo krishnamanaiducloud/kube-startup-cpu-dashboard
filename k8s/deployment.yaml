@@ -55,7 +55,7 @@ spec:
       containers:
         - name: log-ingester
           # Replace with an immutable registry tag or digest before deployment.
-          image: log-ingester:prod
+          image: log-ingester:prod-09-16-2026
           imagePullPolicy: IfNotPresent
           env:
             - name: POD_NAMESPACE

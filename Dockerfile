@@ -1,8 +1,8 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:87745a352b1d13ef5d36b894aa511eda59e93c1b2ddbfb48628c93637596c738
-ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:918a593b8268c222afd4e2c4f06860ac984e60719b4697e4c71d796bc8fcd042
+ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:81cdf3facd4aa954fa208b8079156310807f33c39d11dcb23d99b4d6d8552550
+ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:3754b6da0e1ccdab0fe46abfdd7bbbba994b593c28149f6659fa6597f2261aeb
 
 FROM ${GO_IMAGE} AS build
 
@@ -42,7 +42,7 @@ RUN chgrp -R 0 /opt/app /certs && \
 # ============================
 # 3. RUNTIME STAGE (DISTROLESS)
 # ============================
-FROM cgr.dev/chainguard/static:latest@sha256:f51c2493951313c3ad4069080b2814ffb6ed6fe3909dabeb84a9482f42d5600b
+FROM cgr.dev/chainguard/static:latest@sha256:bf639cba19ba56329e6907ac26a7afcdde57a80b6aa66d5100da6883196e6b82
 
 WORKDIR /opt/app
 
