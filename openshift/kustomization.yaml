@@ -9,7 +9,7 @@ resources:
 images:
   - name: startup-cpu-boost-dashboard
     newName: quay.io/replace-me/startup-cpu-boost-dashboard
-    newTag: prod-07-15-2026
+    newTag: prod-09-16-2026
 patches:
   - target:
       group: apps

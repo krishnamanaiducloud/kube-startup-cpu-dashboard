@@ -40,7 +40,7 @@ spec:
               app.kubernetes.io/instance: postgres-ha
       containers:
         - name: dashboard
-          image: startup-cpu-boost-dashboard:prod
+          image: startup-cpu-boost-dashboard:prod-09-16-2026
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:
