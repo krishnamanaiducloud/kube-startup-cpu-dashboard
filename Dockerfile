@@ -3,13 +3,16 @@
 # Build:
 #   docker build -t startup-cpu-boost-dashboard:prod .
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:5ce325a19f6941e2c922cb9110d3d0c6c555ca82d050bc2ef5d72254792bf243
-ARG NPM_VERSION=12.0.2
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:446b1779a5c4b3d5aca6b05d77b5d7a643eef87b34ec6ba5dc55fd0c9f81a6aa
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:bef0f4d47edc72a93d1537eae54eb53db2b2cc352c028128ff0f16c5b5a3c1e4
+ARG NPM_VERSION=12.1.0
 ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
+ARG APK_REPOSITORY=https://packages.wolfi.dev/os
 
 FROM ${NODE_IMAGE} AS deps
 ARG NPM_VERSION
 ARG WOLFI_REPO_DIGEST
+ARG APK_REPOSITORY
 
 USER root
 
@@ -18,7 +21,7 @@ WORKDIR /opt/app
 COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
 RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
   && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
-  && sed -i 's#https://apk.cgr.dev/chainguard#https://packages.wolfi.dev/os#g' /etc/apk/repositories \
+  && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
   && apk add --no-cache \
     ca-certificates-bundle \
     build-base \
@@ -27,15 +30,15 @@ RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
     "sqlite-dev>=3.52.0"
 
 RUN npm install --global "npm@${NPM_VERSION}" \
-  && npm --version
+  && test "$(npm --version)" = "${NPM_VERSION}"
 
 COPY package*.json ./
 COPY db/sqlite-version.js ./db/sqlite-version.js
 COPY scripts/check-sqlite-version.js ./scripts/check-sqlite-version.js
-RUN --mount=type=cache,target=/root/.npm \
-    npm_config_build_from_source=true \
+RUN npm_config_build_from_source=true \
     npm_config_sqlite=/usr \
     npm_config_nodedir=/usr \
+    npm_config_maxsockets=4 \
     npm ci --omit=dev --no-audit --no-fund --prefer-offline \
   && MINIMUM_SQLITE_VERSION_EXCLUSIVE=3.52.0 npm run check:sqlite-version \
   && readelf -d node_modules/sqlite3/build/Release/node_sqlite3.node \
@@ -62,8 +65,9 @@ RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
   && chown -R 1001:0 "${APP_DIR}" "${DATA_DIR}" \
   && chmod -R g=u "${APP_DIR}" "${DATA_DIR}"
 
-FROM ${NODE_IMAGE} AS runtime
+FROM ${RUNTIME_IMAGE} AS runtime
 ARG WOLFI_REPO_DIGEST
+ARG APK_REPOSITORY
 
 USER root
 
@@ -75,12 +79,12 @@ ENV APP_DIR=/opt/app \
 COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
 RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
   && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
-  && sed -i 's#https://apk.cgr.dev/chainguard#https://packages.wolfi.dev/os#g' /etc/apk/repositories \
+  && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
   && apk add --no-cache \
     ca-certificates-bundle \
     libstdc++ \
+    nodejs \
     "sqlite-libs>=3.52.0" \
-  && apk del --no-cache npm \
   && rm -rf /root/.npm /var/cache/apk/*
 
 WORKDIR ${APP_DIR}

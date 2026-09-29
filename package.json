@@ -1,6 +1,6 @@
 {
   "name": "startup-cpu-boost-dashboard",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Custom dashboard for kube-startup-cpu-boost events",
   "main": "server.js",
   "scripts": {
@@ -20,7 +20,7 @@
   },
   "overrides": {
     "tar": "7.5.22",
-    "undici": "8.9.0"
+    "undici": "8.11.2"
   },
   "allowScripts": {
     "sqlite3@6.0.1": true
