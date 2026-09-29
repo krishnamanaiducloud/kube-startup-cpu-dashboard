@@ -191,7 +191,7 @@ go build -trimpath -ldflags="-s -w" -o log-ingester .
 ### Container image
 
 ```bash
-docker build -t log-ingester:latest .
+docker build -t mohankrishna999/log-ingester:0.1.19 .
 ```
 
 The Dockerfile uses three stages. Each base is pinned to its verified
