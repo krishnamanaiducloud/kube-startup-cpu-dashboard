@@ -1,0 +1,6 @@
+.git
+.github
+.gitignore
+kube-startup-cpu-log-ingester
+*.log
+coverage*

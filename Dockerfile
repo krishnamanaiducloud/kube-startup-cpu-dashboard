@@ -1,8 +1,8 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:81cdf3facd4aa954fa208b8079156310807f33c39d11dcb23d99b4d6d8552550
-ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:3754b6da0e1ccdab0fe46abfdd7bbbba994b593c28149f6659fa6597f2261aeb
+ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:21b175db480c45f8edd504d1a9bf80cc15f6026b2f427b0c03822c00a9dbb95b
+ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:bef0f4d47edc72a93d1537eae54eb53db2b2cc352c028128ff0f16c5b5a3c1e4
 
 FROM ${GO_IMAGE} AS build
 
@@ -17,11 +17,18 @@ ENV CGO_ENABLED=0 \
     GOPROXY=${GOPROXY}
 
 COPY go.mod go.sum ./
-RUN go mod download && go mod verify
+RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked \
+    go mod download && go mod verify
 
 COPY *.go ./
 
-RUN go build -trimpath \
+RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,id=log-ingester-go-build,target=/root/.cache/go-build,sharing=locked \
+    GOMAXPROCS=2 go test -p=2 -mod=readonly ./...
+
+RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,id=log-ingester-go-build,target=/root/.cache/go-build,sharing=locked \
+    GOMAXPROCS=2 go build -p=2 -trimpath \
     -ldflags="-s -w -extldflags=-static" \
     -o /out/log-ingester .
 
@@ -42,7 +49,7 @@ RUN chgrp -R 0 /opt/app /certs && \
 # ============================
 # 3. RUNTIME STAGE (DISTROLESS)
 # ============================
-FROM cgr.dev/chainguard/static:latest@sha256:bf639cba19ba56329e6907ac26a7afcdde57a80b6aa66d5100da6883196e6b82
+FROM cgr.dev/chainguard/static:latest@sha256:c5fed92d0fda728930795cafb61192d8abc9e2f606b22996b212e0169f1d42e6
 
 WORKDIR /opt/app
 
