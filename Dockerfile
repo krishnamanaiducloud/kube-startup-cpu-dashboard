@@ -3,11 +3,11 @@
 # Build:
 #   docker build -t startup-cpu-boost-dashboard:prod .
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:446b1779a5c4b3d5aca6b05d77b5d7a643eef87b34ec6ba5dc55fd0c9f81a6aa
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:bef0f4d47edc72a93d1537eae54eb53db2b2cc352c028128ff0f16c5b5a3c1e4
-ARG NPM_VERSION=12.1.0
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:c73a5061e27b54daadcd0175194a860986f026a40d8b7b77166e6af008ea503b
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:82d42999b1bc4b2aa724b442d300194901e64563efec75b3245e41f4c09fb6d2
+ARG NPM_VERSION=12.0.2
 ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
-ARG APK_REPOSITORY=https://packages.wolfi.dev/os
+ARG APK_REPOSITORY=https://apk.cgr.dev/chainguard
 
 FROM ${NODE_IMAGE} AS deps
 ARG NPM_VERSION
@@ -22,7 +22,7 @@ COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
 RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
   && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
   && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
-  && apk add --no-cache \
+  && apk --timeout 60 add --no-cache \
     ca-certificates-bundle \
     build-base \
     libuv-dev \
@@ -30,6 +30,7 @@ RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
     "sqlite-dev>=3.52.0"
 
 RUN npm install --global "npm@${NPM_VERSION}" \
+  && hash -r \
   && test "$(npm --version)" = "${NPM_VERSION}"
 
 COPY package*.json ./
@@ -80,7 +81,7 @@ COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
 RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
   && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
   && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
-  && apk add --no-cache \
+  && apk --timeout 60 add --no-cache \
     ca-certificates-bundle \
     libstdc++ \
     nodejs \

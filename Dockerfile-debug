@@ -1,7 +1,7 @@
 # Debug image: the scanned production image plus troubleshooting utilities.
-ARG PRODUCTION_IMAGE=mohankrishna999/kube-startup-cpu-metrics:v15
+ARG PRODUCTION_IMAGE=mohankrishna999/kube-startup-cpu-metrics:v16
 ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
-ARG APK_REPOSITORY=https://packages.wolfi.dev/os
+ARG APK_REPOSITORY=https://apk.cgr.dev/chainguard
 
 FROM ${PRODUCTION_IMAGE} AS debug
 ARG WOLFI_REPO_DIGEST
@@ -13,7 +13,7 @@ COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
 RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
   && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
   && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
-  && apk add --no-cache \
+  && apk --timeout 60 add --no-cache \
     bash \
     curl \
     iproute2 \

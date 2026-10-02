@@ -25,4 +25,4 @@ patches:
 images:
   - name: startup-cpu-boost-dashboard
     newName: docker.io/mohankrishna999/kube-startup-cpu-metrics
-    newTag: v15
+    newTag: v16
