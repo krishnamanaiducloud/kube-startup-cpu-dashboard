@@ -1,0 +1,178 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: startup-boost-dashboard-headless
+  namespace: kube-startup-cpu-boost-system
+  labels:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: sqlite
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: sqlite
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: boost-dashboard
+  namespace: kube-startup-cpu-boost-system
+  labels:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: sqlite
+spec:
+  selector:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: sqlite
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: startup-boost-dashboard
+  namespace: kube-startup-cpu-boost-system
+  labels:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: sqlite
+spec:
+  selector:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: sqlite
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: startup-boost-dashboard
+  namespace: kube-startup-cpu-boost-system
+  labels:
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/instance: sqlite
+spec:
+  serviceName: startup-boost-dashboard-headless
+  # SQLite mode is intentionally a singleton. Use k8s/postgres-ha for replicas.
+  replicas: 1
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: startup-boost-dashboard
+      app.kubernetes.io/instance: sqlite
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: startup-boost-dashboard
+        app.kubernetes.io/instance: sqlite
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dashboard
+          image: docker.io/mohankrishna999/kube-startup-cpu-metrics:v17
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATA_DIR
+              value: /data
+            - name: SQLITE_TMPDIR
+              value: /data/tmp
+            - name: SQLITE_BUSY_TIMEOUT_MS
+              value: "5000"
+            - name: RETENTION_DAYS
+              value: "30"
+            - name: RETENTION_INTERVAL_HOURS
+              value: "6"
+            - name: MAX_EXPORT_ROWS
+              value: "10000"
+            - name: MAX_API_ROWS
+              value: "200"
+            - name: DEFAULT_API_ROWS
+              value: "100"
+            - name: RATE_LIMIT_WINDOW_MS
+              value: "60000"
+            - name: READ_RATE_LIMIT_MAX
+              value: "600"
+            - name: INGEST_RATE_LIMIT_MAX
+              value: "12000"
+            - name: UI_REFRESH_INTERVAL_MS
+              value: "30000"
+            - name: JSON_BODY_LIMIT
+              value: 64kb
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          startupProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          app.kubernetes.io/name: startup-boost-dashboard
+      spec:
+        volumeMode: Filesystem
+        accessModes:
+          - ReadWriteOnce
+        # Omit storageClassName to use the cluster's default StorageClass.
+        # To select one explicitly, uncomment and replace the value below.
+        # storageClassName: your-storage-class
+        resources:
+          requests:
+            storage: 10Gi

@@ -1,0 +1,33 @@
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: startup-boost-dashboard-authenticated-access
+  namespace: kube-startup-cpu-boost-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: startup-boost-dashboard
+      app.kubernetes.io/instance: sqlite
+  action: ALLOW
+  rules:
+    - to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/health/live", "/health/ready"]
+    - from:
+        - source:
+            requestPrincipals: ["*"]
+      to:
+        - operation:
+            methods: ["GET", "OPTIONS"]
+            paths: ["/boost-dashboard", "/boost-dashboard/*"]
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/kube-startup-cpu-boost-system/sa/log-ingester
+      to:
+        - operation:
+            methods: ["POST"]
+            paths:
+              - /api/boost-events
+              - /boost-dashboard/api/boost-events

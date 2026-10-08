@@ -1,0 +1,2 @@
+container/*.sh text eol=lf
+wolfi-signing.rsa.pub text eol=lf

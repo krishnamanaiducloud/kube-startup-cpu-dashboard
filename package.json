@@ -1,16 +1,28 @@
 {
   "name": "startup-cpu-boost-dashboard",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "Custom dashboard for kube-startup-cpu-boost events",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test --test-concurrency=1",
+    "check:syntax": "node --check server.js && node --check public/app.js && node --check db/index.js && node --check db/sqlite.js && node --check db/sqlite-version.js && node --check db/postgres.js && node --check scripts/check-sqlite-version.js",
+    "check:sqlite-version": "node scripts/check-sqlite-version.js",
+    "check": "npm run check:syntax && npm run check:sqlite-version && npm test"
   },
   "dependencies": {
-    "express": "^4.19.2",
-    "sqlite3": "^5.1.7",
-    "body-parser": "^1.20.3",
-    "cors": "^2.8.5"
+    "cors": "2.8.6",
+    "express": "5.2.1",
+    "express-rate-limit": "8.7.1",
+    "helmet": "8.3.0",
+    "pg": "8.23.1",
+    "sqlite3": "6.0.1"
+  },
+  "overrides": {
+    "tar": "7.5.22",
+    "undici": "8.11.2"
+  },
+  "allowScripts": {
+    "sqlite3@6.0.1": true
   }
 }
-
