@@ -316,9 +316,26 @@ On OpenShift you can provision the secret automatically using a
 
 | Package | Version | Purpose |
 |---|---|---|
-| `k8s.io/client-go` | `v0.36.2` | Kubernetes API client & log streaming |
-| `k8s.io/api` | `v0.36.2` | Kubernetes API types |
-| `k8s.io/apimachinery` | `v0.36.2` | Label selectors, meta types |
+| `k8s.io/client-go` | `v0.37.1` | Kubernetes API client & log streaming |
+| `k8s.io/api` | `v0.37.1` | Kubernetes API types |
+| `k8s.io/apimachinery` | `v0.37.1` | Label selectors, meta types |
+
+The `0.1.21` release builds with Go 1.27.1 and pins current Chainguard base
+image digests. The production executable is built with `CGO_ENABLED=0` and
+runs in the static image, so it does not install or depend on glibc. The
+shell-capable `0.1.21-debug` runtime requires glibc 2.44-r8 or newer and fails
+its build if that minimum is not met. Both images keep the non-root UID and
+OpenShift group-0 directory permissions.
+
+The debug build resolves a signed APK index against its pinned base, downloads
+the selected packages with TLS-verified GNU wget in a build-only stage, and
+installs the exact transaction offline with normal APK signature validation.
+Download tooling and package archives are not copied into the runtime image.
+
+Kubernetes dependencies are aligned to the latest stable client release.
+Generated pseudo-version dependencies remain those selected by that release;
+they are not upgraded to unreleased upstream Git commits. Stable patch
+updates to CBOR and JSON reference/pointer libraries are recorded in `go.sum`.
 
 ---
 

@@ -1,16 +1,38 @@
 # Debug runtime: reuse the tested production binary in a shell-capable image.
-ARG PRODUCTION_IMAGE=mohankrishna999/log-ingester:0.1.20
-ARG DEBUG_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:82d42999b1bc4b2aa724b442d300194901e64563efec75b3245e41f4c09fb6d2
+ARG PRODUCTION_IMAGE=mohankrishna999/log-ingester:0.1.21
+ARG DEBUG_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:238642d42c5613936474d00b900c4e65fb6f637d8991c913403ff09a09cf43a3
 ARG APK_REPOSITORY=https://apk.cgr.dev/chainguard
+ARG APK_DOWNLOAD_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:630df1be3733f7b38d1b535872904248adfe23fbea4befcb08da47cb7436ddb2
 
 FROM ${PRODUCTION_IMAGE} AS production
-FROM ${DEBUG_IMAGE}
+FROM ${DEBUG_IMAGE} AS debug-base
+
+# Download through GNU wget while keeping download tools out of the final image.
+FROM ${APK_DOWNLOAD_IMAGE} AS debug-packages
+ARG APK_REPOSITORY
+USER root
+# Preserve the exact base APK database, world, and usr-merged filesystem layout.
+COPY --from=debug-base / /tmp/apk-root/
+COPY --from=debug-base /etc/apk/keys/ /etc/apk/keys/
+COPY build/prepare-apk-repository.sh /usr/local/bin/prepare-apk-repository.sh
+RUN --mount=type=cache,id=node-release-apks,target=/tmp/apks,sharing=locked \
+    sed -i 's/\r$//' /usr/local/bin/prepare-apk-repository.sh \
+    && sh /usr/local/bin/prepare-apk-repository.sh "$APK_REPOSITORY" /tmp/apk-root \
+      'glibc>=2.44-r8' bash ca-certificates-bundle
+
+FROM debug-base
 ARG APK_REPOSITORY
 
+LABEL org.opencontainers.image.version="0.1.21-debug"
+
 USER root
-RUN printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
-    && apk --timeout 60 upgrade --no-cache \
-    && apk --timeout 60 add --no-cache bash ca-certificates-bundle \
+RUN --mount=type=bind,from=debug-packages,source=/runtime-repository,target=/runtime-repository \
+    printf '%s\n' /runtime-repository > /etc/apk/repositories \
+    && apk --no-network --no-progress add --no-cache $(cat /runtime-repository/constraints) \
+    && glibc_version="$(awk '/^P:glibc-2[.]44$/ {found=1; next} found && /^V:/ {print substr($0,3); exit}' /usr/lib/apk/db/installed)" \
+    && test -n "${glibc_version}" \
+    && test "$(apk version -t "${glibc_version}" 2.44-r8)" != '<' \
+    && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
     && mkdir -p /opt/app /certs \
     && chgrp -R 0 /opt/app /certs \
     && chmod -R g+rwX /opt/app /certs \
