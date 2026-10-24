@@ -3,13 +3,28 @@
 # Build:
 #   docker build -t startup-cpu-boost-dashboard:prod .
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:c73a5061e27b54daadcd0175194a860986f026a40d8b7b77166e6af008ea503b
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:82d42999b1bc4b2aa724b442d300194901e64563efec75b3245e41f4c09fb6d2
-ARG NPM_VERSION=12.0.2
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:617061855f341917060d95d164930fd949ed19e66fdc2918eabd2eefe2b29ae6
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:238642d42c5613936474d00b900c4e65fb6f637d8991c913403ff09a09cf43a3
+ARG NPM_VERSION=12.2.0
 ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
 ARG APK_REPOSITORY=https://apk.cgr.dev/chainguard
+ARG APK_DOWNLOAD_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:630df1be3733f7b38d1b535872904248adfe23fbea4befcb08da47cb7436ddb2
 
-FROM ${NODE_IMAGE} AS deps
+FROM ${RUNTIME_IMAGE} AS runtime-base
+FROM ${NODE_IMAGE} AS node-base
+
+FROM ${APK_DOWNLOAD_IMAGE} AS build-packages
+ARG APK_REPOSITORY
+USER root
+COPY --from=node-base /usr/lib/apk/db/installed /tmp/apk-root/usr/lib/apk/db/installed
+COPY --from=node-base /etc/apk/world /tmp/apk-root/etc/apk/world
+COPY --from=node-base /etc/apk/keys/ /etc/apk/keys/
+COPY container/prepare-apk-repository.sh /usr/local/bin/prepare-apk-repository.sh
+RUN --mount=type=cache,id=node-release-apks,target=/tmp/apks,sharing=locked \
+    sh /usr/local/bin/prepare-apk-repository.sh "$APK_REPOSITORY" /tmp/apk-root \
+      ca-certificates-bundle build-base libuv-dev python3 'sqlite-dev>=3.53.0'
+
+FROM node-base AS deps
 ARG NPM_VERSION
 ARG WOLFI_REPO_DIGEST
 ARG APK_REPOSITORY
@@ -19,15 +34,12 @@ USER root
 WORKDIR /opt/app
 
 COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
-RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
+RUN --mount=type=bind,from=build-packages,source=/runtime-repository,target=/runtime-repository \
+  echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
   && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
-  && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
-  && apk --timeout 60 add --no-cache \
-    ca-certificates-bundle \
-    build-base \
-    libuv-dev \
-    python3 \
-    "sqlite-dev>=3.52.0"
+  && printf '%s\n' /runtime-repository > /etc/apk/repositories \
+  && apk --no-network --no-progress add --no-cache $(cat /runtime-repository/constraints) \
+  && printf '%s\n' "$APK_REPOSITORY" > /etc/apk/repositories
 
 RUN npm install --global "npm@${NPM_VERSION}" \
   && hash -r \
@@ -40,6 +52,10 @@ RUN npm_config_build_from_source=true \
     npm_config_sqlite=/usr \
     npm_config_nodedir=/usr \
     npm_config_maxsockets=4 \
+    npm_config_fetch_timeout=30000 \
+    npm_config_fetch_retries=3 \
+    npm_config_fetch_retry_mintimeout=1000 \
+    npm_config_fetch_retry_maxtimeout=10000 \
     npm ci --omit=dev --no-audit --no-fund --prefer-offline \
   && MINIMUM_SQLITE_VERSION_EXCLUSIVE=3.52.0 npm run check:sqlite-version \
   && readelf -d node_modules/sqlite3/build/Release/node_sqlite3.node \
@@ -66,7 +82,18 @@ RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
   && chown -R 1001:0 "${APP_DIR}" "${DATA_DIR}" \
   && chmod -R g=u "${APP_DIR}" "${DATA_DIR}"
 
-FROM ${RUNTIME_IMAGE} AS runtime
+FROM ${APK_DOWNLOAD_IMAGE} AS runtime-packages
+ARG APK_REPOSITORY
+USER root
+COPY --from=runtime-base /usr/lib/apk/db/installed /tmp/apk-root/usr/lib/apk/db/installed
+COPY --from=runtime-base /etc/apk/world /tmp/apk-root/etc/apk/world
+COPY --from=runtime-base /etc/apk/keys/ /etc/apk/keys/
+COPY container/prepare-apk-repository.sh /usr/local/bin/prepare-apk-repository.sh
+RUN --mount=type=cache,id=node-release-apks,target=/tmp/apks,sharing=locked \
+    sh /usr/local/bin/prepare-apk-repository.sh "$APK_REPOSITORY" /tmp/apk-root \
+      'glibc>=2.44-r8' ca-certificates-bundle libstdc++ nodejs 'sqlite-libs>=3.53.0'
+
+FROM runtime-base AS runtime
 ARG WOLFI_REPO_DIGEST
 ARG APK_REPOSITORY
 
@@ -78,14 +105,16 @@ ENV APP_DIR=/opt/app \
     PORT=8080
 
 COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
-RUN echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
+RUN --mount=type=bind,from=runtime-packages,source=/runtime-repository,target=/runtime-repository \
+  echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
   && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
-  && printf '%s\n' "${APK_REPOSITORY}" > /etc/apk/repositories \
-  && apk --timeout 60 add --no-cache \
-    ca-certificates-bundle \
-    libstdc++ \
-    nodejs \
-    "sqlite-libs>=3.52.0" \
+  && printf '%s\n' /runtime-repository > /etc/apk/repositories \
+  && apk --no-network --no-progress add --no-cache $(cat /runtime-repository/constraints) \
+  && glibc_version="$(awk '/^P:/ { package=$0 } /^V:/ && package == "P:glibc-2.44" { sub(/^V:/, ""); print; exit }' /usr/lib/apk/db/installed)" \
+  && test -n "$glibc_version" \
+  && glibc_comparison="$(apk version -t "$glibc_version" 2.44-r8)" \
+  && test "$glibc_comparison" != '<' \
+  && printf '%s\n' "$APK_REPOSITORY" > /etc/apk/repositories \
   && rm -rf /root/.npm /var/cache/apk/*
 
 WORKDIR ${APP_DIR}
@@ -103,4 +132,4 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
-CMD ["server.js"]
+CMD ["node", "server.js"]
