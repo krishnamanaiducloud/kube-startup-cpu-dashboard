@@ -1,8 +1,8 @@
 # Debug image: the scanned production image plus troubleshooting utilities.
-ARG PRODUCTION_IMAGE=mohankrishna999/kube-startup-cpu-metrics:v17
+ARG PRODUCTION_IMAGE=mohankrishna999/kube-startup-cpu-metrics:v18
 ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
 ARG APK_REPOSITORY=https://apk.cgr.dev/chainguard
-ARG APK_DOWNLOAD_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:630df1be3733f7b38d1b535872904248adfe23fbea4befcb08da47cb7436ddb2
+ARG APK_DOWNLOAD_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:c179c7d8e23caed59a51ff74d4742f8f8d3f16af4c33c40acaf8d3ee07234592
 
 FROM ${PRODUCTION_IMAGE} AS production
 FROM ${APK_DOWNLOAD_IMAGE} AS debug-packages
