@@ -40,7 +40,7 @@ spec:
               app.kubernetes.io/instance: postgres-ha
       containers:
         - name: dashboard
-          image: docker.io/mohankrishna999/kube-startup-cpu-metrics:v18
+          image: docker.io/mohankrishna999/kube-startup-cpu-metrics:v19
           imagePullPolicy: IfNotPresent
           envFrom:
             - configMapRef:

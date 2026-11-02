@@ -73,7 +73,7 @@ The build-only APK download stage verifies a signed repository index, resolves
 exact package versions, and installs them offline. Download tools, the package
 repository, and its cache are not copied into either final runtime image.
 
-The `v18` production/debug release refreshes the digest-pinned Chainguard images,
+The `v19` production/debug release refreshes the digest-pinned Chainguard images,
 npm 12.2.1 build tooling, and dependency locks (Express 5.3.0, undici 8.12.3,
 body-parser 2.4.0 and ip-address 10.7.4 for CVE-2026-111181 and CVE-2026-111997).
 It also aligns the pagination controls, keeps timeline axis ticks on whole
