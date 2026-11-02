@@ -1,8 +1,8 @@
 # ============================
 # 1. BUILD STAGE
 # ============================
-ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:6935d7096121c0a0ce4c26192c40bc7ed4ae9076d2567e6d46d6c32817934aff
-ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:360896efb0753a5701c48f860e17130c205eae5a264797aa3e7ea126ee2923a7
+ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:c33b2ae1b183ff001b7f2c29936c587ce1cd4ffaf9efb031bd81240f16a96504
+ARG BASE_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:88a20e2d017bd20cdc0cb3910de603e7bea9512a6c351a8dd3c9df212ab03d73
 
 FROM ${GO_IMAGE} AS build
 
@@ -49,9 +49,9 @@ RUN chgrp -R 0 /opt/app /certs && \
 # ============================
 # 3. RUNTIME STAGE (DISTROLESS)
 # ============================
-FROM cgr.dev/chainguard/static:latest@sha256:c12f0107f8afb0bbc1b0eff96ff8675e85a10c6083d039b777c51fef5c27420f
+FROM cgr.dev/chainguard/static:latest@sha256:fc42af33e643f20d08baf03cddcc1c02ba57052dfb02edb0d79f3fc47bcea8d9
 
-LABEL org.opencontainers.image.version="0.1.22"
+LABEL org.opencontainers.image.version="0.1.23"
 
 WORKDIR /opt/app
 
