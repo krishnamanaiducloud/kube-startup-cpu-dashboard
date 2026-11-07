@@ -191,7 +191,7 @@ go build -trimpath -ldflags="-s -w" -o log-ingester .
 ### Container image
 
 ```bash
-docker build -t mohankrishna999/log-ingester:0.1.23 .
+docker build -t mohankrishna999/log-ingester:0.1.24 .
 ```
 
 The Dockerfile uses three stages. Each base is pinned to its verified
@@ -316,15 +316,16 @@ On OpenShift you can provision the secret automatically using a
 
 | Package | Version | Purpose |
 |---|---|---|
-| `k8s.io/client-go` | `v0.37.1` | Kubernetes API client & log streaming |
-| `k8s.io/api` | `v0.37.1` | Kubernetes API types |
-| `k8s.io/apimachinery` | `v0.37.1` | Label selectors, meta types |
+| `k8s.io/client-go` | `v0.37.2` | Kubernetes API client & log streaming |
+| `k8s.io/api` | `v0.37.2` | Kubernetes API types |
+| `k8s.io/apimachinery` | `v0.37.2` | Label selectors, meta types |
 
-The `0.1.23` release builds with Go 1.27.3, pins current Chainguard base
-image digests, and updates `golang.org/x/net` to v0.61.0 with the matching
-`x/sys`, `x/term` and `x/text` releases. The production executable is built with `CGO_ENABLED=0` and
+The `0.1.24` release builds with Go 1.27.3 and pins current Chainguard base
+image digests (current Wolfi packages). Its Go modules are already the newest
+releases: Kubernetes client libraries v0.37.2 and `golang.org/x/net` v0.62.0 with
+the matching `x/sys`, `x/term` and `x/text` releases. The production executable is built with `CGO_ENABLED=0` and
 runs in the static image, so it does not install or depend on glibc. The
-shell-capable `0.1.23-debug` runtime requires glibc 2.44-r8 or newer and fails
+shell-capable `0.1.24-debug` runtime requires glibc 2.44-r8 or newer and fails
 its build if that minimum is not met. Both images keep the non-root UID and
 OpenShift group-0 directory permissions.
 
