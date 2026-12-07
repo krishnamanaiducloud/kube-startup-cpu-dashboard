@@ -73,7 +73,7 @@ The build-only APK download stage verifies a signed repository index, resolves
 exact package versions, and installs them offline. Download tools, the package
 repository, and its cache are not copied into either final runtime image.
 
-The `v20` production/debug release refreshes the digest-pinned Chainguard images
+The `v21` production/debug release refreshes the digest-pinned Chainguard images
 (current Wolfi packages) and npm 12.2.2 build tooling, and updates
 express-rate-limit to 8.7.3. Every other application dependency is already the
 newest release in its major version. Both builds verify the installed

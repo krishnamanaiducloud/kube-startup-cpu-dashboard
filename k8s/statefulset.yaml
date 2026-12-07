@@ -87,7 +87,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dashboard
-          image: docker.io/mohankrishna999/kube-startup-cpu-metrics:v20
+          image: docker.io/mohankrishna999/kube-startup-cpu-metrics:v21
           imagePullPolicy: IfNotPresent
           env:
             - name: DATA_DIR
