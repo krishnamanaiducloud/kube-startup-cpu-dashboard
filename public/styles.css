@@ -612,7 +612,11 @@ td {
 }
 
 .pagination #pageStatus {
-  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  align-self: end;
+  min-height: 38px;
   min-width: 110px;
   text-align: center;
   color: var(--muted);
@@ -680,12 +684,32 @@ td {
     padding: 18px;
   }
 
+  .sidebar {
+    flex-wrap: wrap;
+  }
+
+  .brand {
+    margin-bottom: 0;
+  }
+
+  .nav-list {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .nav-item {
+    justify-content: center;
+  }
+
   h1 {
     font-size: 32px;
   }
 
   .topbar {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-content: stretch;
   }
 
   .topbar-actions,
@@ -702,6 +726,7 @@ td {
   .filters .wide {
     flex-basis: auto;
     grid-column: auto;
+    max-width: none;
   }
 
   .metrics-grid {
@@ -731,17 +756,23 @@ td {
   }
 
   .pagination {
-    justify-content: stretch;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: end;
   }
 
-  .pagination .button,
   .pagination label {
-    flex: 1 1 130px;
+    grid-column: 1 / -1;
     width: auto;
+  }
+
+  .pagination #pageStatus {
+    min-width: 0;
+    padding-inline: 6px;
   }
 }
 
-@media (max-width: 520px) {
+@media (max-width: 359px) {
   .metrics-grid {
     grid-template-columns: 1fr;
   }

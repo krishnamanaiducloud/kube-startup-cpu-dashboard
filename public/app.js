@@ -355,11 +355,12 @@ function renderTimeline(events) {
 
   renderTimelineAlternative(series);
 
-  const maxValue = Math.max(1, ...series.map((point) => point.increase + point.revert));
+  // Round the scale up to a multiple of the four grid intervals so every tick is a whole count.
+  const maxValue = Math.ceil(Math.max(1, ...series.map((point) => point.increase + point.revert)) / 4) * 4;
 
   for (let i = 0; i <= 4; i += 1) {
     const y = padding.top + (chartHeight / 4) * i;
-    const value = Math.round(maxValue - (maxValue / 4) * i);
+    const value = maxValue - (maxValue / 4) * i;
     ctx.strokeStyle = i === 4 ? colors.axis : colors.grid;
     ctx.beginPath();
     ctx.moveTo(padding.left, y);

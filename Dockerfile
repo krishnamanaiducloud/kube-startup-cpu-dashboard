@@ -1,26 +1,27 @@
 #
 # Production image: Chainguard/Wolfi, OpenShift-compatible, npm removed from runtime.
 # Build:
-#   docker build -t startup-cpu-boost-dashboard:prod .
+#   docker build -t mohankrishna999/kube-startup-cpu-metrics:v21 .
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:617061855f341917060d95d164930fd949ed19e66fdc2918eabd2eefe2b29ae6
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:238642d42c5613936474d00b900c4e65fb6f637d8991c913403ff09a09cf43a3
-ARG NPM_VERSION=12.2.0
+ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:56d4f3c02b31d2093d99f10b4653576af8d7bfac6df3ce67893e49e1141534b7
+ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:833c48f1faf32c90e6f9501a2410a9aa28ceb2c594102edd4470053c30efa089
+ARG NPM_VERSION=12.2.2
 ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
 ARG APK_REPOSITORY=https://apk.cgr.dev/chainguard
-ARG APK_DOWNLOAD_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:630df1be3733f7b38d1b535872904248adfe23fbea4befcb08da47cb7436ddb2
+ARG APK_DOWNLOAD_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:e0df0ab3cb72380c82f8c5513538152e822a6d8994252663060adea9fdc450c2
 
 FROM ${RUNTIME_IMAGE} AS runtime-base
 FROM ${NODE_IMAGE} AS node-base
 
 FROM ${APK_DOWNLOAD_IMAGE} AS build-packages
 ARG APK_REPOSITORY
+ARG TARGETARCH
 USER root
 COPY --from=node-base /usr/lib/apk/db/installed /tmp/apk-root/usr/lib/apk/db/installed
 COPY --from=node-base /etc/apk/world /tmp/apk-root/etc/apk/world
 COPY --from=node-base /etc/apk/keys/ /etc/apk/keys/
 COPY container/prepare-apk-repository.sh /usr/local/bin/prepare-apk-repository.sh
-RUN --mount=type=cache,id=node-release-apks,target=/tmp/apks,sharing=locked \
+RUN --mount=type=cache,id=startup-dashboard-build-apks-${TARGETARCH},target=/tmp/apks,sharing=locked \
     sh /usr/local/bin/prepare-apk-repository.sh "$APK_REPOSITORY" /tmp/apk-root \
       ca-certificates-bundle build-base libuv-dev python3 'sqlite-dev>=3.53.0'
 
@@ -48,7 +49,9 @@ RUN npm install --global "npm@${NPM_VERSION}" \
 COPY package*.json ./
 COPY db/sqlite-version.js ./db/sqlite-version.js
 COPY scripts/check-sqlite-version.js ./scripts/check-sqlite-version.js
-RUN npm_config_build_from_source=true \
+RUN MAKEFLAGS='-j1' \
+    npm_config_foreground_scripts=true \
+    npm_config_build_from_source=true \
     npm_config_sqlite=/usr \
     npm_config_nodedir=/usr \
     npm_config_maxsockets=4 \
@@ -82,16 +85,22 @@ RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
   && chown -R 1001:0 "${APP_DIR}" "${DATA_DIR}" \
   && chmod -R g=u "${APP_DIR}" "${DATA_DIR}"
 
+FROM deps AS test
+COPY test ./test
+COPY test-support ./test-support
+RUN npm test
+
 FROM ${APK_DOWNLOAD_IMAGE} AS runtime-packages
 ARG APK_REPOSITORY
+ARG TARGETARCH
 USER root
 COPY --from=runtime-base /usr/lib/apk/db/installed /tmp/apk-root/usr/lib/apk/db/installed
 COPY --from=runtime-base /etc/apk/world /tmp/apk-root/etc/apk/world
 COPY --from=runtime-base /etc/apk/keys/ /etc/apk/keys/
 COPY container/prepare-apk-repository.sh /usr/local/bin/prepare-apk-repository.sh
-RUN --mount=type=cache,id=node-release-apks,target=/tmp/apks,sharing=locked \
+RUN --mount=type=cache,id=startup-dashboard-runtime-apks-${TARGETARCH},target=/tmp/apks,sharing=locked \
     sh /usr/local/bin/prepare-apk-repository.sh "$APK_REPOSITORY" /tmp/apk-root \
-      'glibc>=2.44-r8' ca-certificates-bundle libstdc++ nodejs 'sqlite-libs>=3.53.0'
+      'glibc>=2.44-r8' ca-certificates-bundle libstdc++ 'nodejs-26>=26.12.1-r0' 'sqlite-libs>=3.53.0'
 
 FROM runtime-base AS runtime
 ARG WOLFI_REPO_DIGEST

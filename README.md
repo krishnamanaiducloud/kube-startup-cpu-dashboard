@@ -73,8 +73,10 @@ The build-only APK download stage verifies a signed repository index, resolves
 exact package versions, and installs them offline. Download tools, the package
 repository, and its cache are not copied into either final runtime image.
 
-The `v17` production/debug release refreshes the digest-pinned Chainguard images,
-npm 12.2.0 build tooling, and dependency locks. Both builds verify the installed
+The `v21` production/debug release refreshes the digest-pinned Chainguard images
+(current Wolfi packages) and npm 12.2.2 build tooling, and updates
+express-rate-limit to 8.7.3. Every other application dependency is already the
+newest release in its major version. Both builds verify the installed
 Wolfi glibc package satisfies `glibc>=2.44-r8`. The production runtime starts
 explicitly with `node server.js`; native SQLite remains source-built and linked
 to the patched system library, with no compiler or npm copied into runtime.
