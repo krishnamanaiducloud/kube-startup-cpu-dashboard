@@ -185,13 +185,13 @@ go build -trimpath -ldflags="-s -w" -o log-ingester .
 ```
 
 > Running `go build` on Windows produces `log-ingester.exe`. This is a
-> native Windows binary used only for local testing; the Docker build always
-> cross-compiles a static Linux amd64 binary via `GOOS=linux GOARCH=amd64`.
+> native Windows binary used only for local testing; the Docker build produces
+> a static Linux binary for the requested target architecture (amd64 by default).
 
 ### Container image
 
 ```bash
-docker build -t mohankrishna999/log-ingester:0.1.24 .
+docker build -t mohankrishna999/log-ingester:0.1.25 .
 ```
 
 The Dockerfile uses three stages. Each base is pinned to its verified
@@ -199,9 +199,9 @@ multi-platform image digest:
 
 | Stage | Base image |
 |---|---|
-| Build | `golang:1.26.5-alpine3.24` |
-| Permissions preparation | `alpine:3.24.1` |
-| Runtime | `gcr.io/distroless/static-debian13:nonroot` |
+| Build | Digest-pinned `cgr.dev/chainguard/go` |
+| Permissions preparation | Digest-pinned `cgr.dev/chainguard/wolfi-base` |
+| Runtime | Digest-pinned `cgr.dev/chainguard/static` |
 
 The final image runs as non-root and contains only the static binary, prepared
 writable directories, and CA certificates.
@@ -320,12 +320,12 @@ On OpenShift you can provision the secret automatically using a
 | `k8s.io/api` | `v0.37.2` | Kubernetes API types |
 | `k8s.io/apimachinery` | `v0.37.2` | Label selectors, meta types |
 
-The `0.1.24` release builds with Go 1.27.3 and pins current Chainguard base
+The `0.1.25` image build uses Go 1.27.3 and pins current Chainguard base
 image digests (current Wolfi packages). Its Go modules are already the newest
 releases: Kubernetes client libraries v0.37.2 and `golang.org/x/net` v0.62.0 with
 the matching `x/sys`, `x/term` and `x/text` releases. The production executable is built with `CGO_ENABLED=0` and
 runs in the static image, so it does not install or depend on glibc. The
-shell-capable `0.1.24-debug` runtime requires glibc 2.44-r8 or newer and fails
+shell-capable `0.1.25-debug` runtime requires glibc 2.44-r8 or newer and fails
 its build if that minimum is not met. Both images keep the non-root UID and
 OpenShift group-0 directory permissions.
 
