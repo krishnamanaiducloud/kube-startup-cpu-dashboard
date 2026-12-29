@@ -1,0 +1,40 @@
+{{- if eq .Release.Name "startup-boost" }}
+  {{- fail "The release name startup-boost collides with the legacy dashboard. Pick a distinct name." }}
+{{- end }}
+{{- range $key := list "DATABASE_URL" "REQUIRE_POSTGRES" "DATA_DIR" "SQLITE_TMPDIR" "RETENTION_DAYS" "PORT" "BASE_PATH" "APP_BASE_PATH" "TRUST_PROXY_HOPS" }}
+  {{- if hasKey $.Values.dashboard.env $key }}
+    {{- fail (printf "%s is managed by the chart and cannot be overridden via dashboard.env" $key) }}
+  {{- end }}
+{{- end }}
+{{- range $key := list "POD_NAMESPACE" "KSCB_NAMESPACE" "KSCB_CONTROLLER_LABEL_SELECTOR" "KSCB_CONTROLLER_CONTAINER" "DASHBOARD_URL" "LEADER_ELECTION_ENABLED" "LEADER_ELECTION_LEASE_NAME" "LEADER_ELECTION_NAMESPACE" "LEADER_ELECTION_IDENTITY" "TLS_ENABLED" "TLS_PORT" }}
+  {{- if hasKey $.Values.ingester.env $key }}
+    {{- fail (printf "%s is managed by the chart and cannot be overridden via ingester.env" $key) }}
+  {{- end }}
+{{- end }}
+{{- if and .Values.route.enabled .Values.istio.enabled }}
+  {{- fail "Use either the OpenShift Route or Istio, never both" }}
+{{- end }}
+{{- if and .Values.route.enabled (ne .Values.platform "openshift") }}
+  {{- fail "route.enabled requires platform=openshift" }}
+{{- end }}
+{{- $db := .Values.database -}}
+{{- if eq $db.mode "postgres" }}
+  {{- if or $db.sqlite.existingClaim (not $db.postgres.existingSecret) (lt (int $db.postgres.replicas) 2) }}
+    {{- fail "PostgreSQL requires database.postgres.existingSecret, at least two replicas and no SQLite claim" }}
+  {{- end }}
+{{- else if or (ne $db.mode "sqlite") $db.postgres.existingSecret }}
+  {{- fail "Select database.mode=postgres to use a PostgreSQL Secret, or use sqlite without one" }}
+{{- end }}
+
+{{/* Helm's client-only renderer returns an empty dictionary for lookup.
+     An API server returns a PodList with an items field even for an empty namespace.
+     A forbidden API call fails rendering rather than bypassing the guard. */}}
+{{- $ns := .Release.Namespace -}}
+{{- $pods := lookup "v1" "Pod" $ns "" -}}
+{{- if hasKey $pods "items" }}
+  {{- $legacy := lookup "apps/v1" "StatefulSet" $ns "startup-boost-dashboard" -}}
+  {{- $legacyPG := lookup "apps/v1" "Deployment" $ns "startup-boost-dashboard" -}}
+  {{- $deployed := lookup "apps/v1" "Deployment" $ns (printf "%s-dashboard" .Release.Name) -}}
+  {{- $claims := lookup "v1" "PersistentVolumeClaim" $ns "" -}}
+  {{- include "metrics.checkStorage" (dict "root" . "legacy" $legacy "legacyPG" $legacyPG "deployed" $deployed "claims" $claims.items "pods" $pods.items) -}}
+{{- end }}

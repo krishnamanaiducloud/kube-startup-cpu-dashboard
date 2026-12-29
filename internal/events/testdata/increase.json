@@ -1,0 +1,22 @@
+{
+  "eventUid": "kscb:v1:example",
+  "boostName": "api-boost",
+  "namespace": "web",
+  "pod": "api-7nxq2",
+  "container": "app",
+  "eventType": "increase",
+  "cpuRequestsBefore": "100m",
+  "cpuLimitsBefore": "500m",
+  "cpuRequestsAfter": "400m",
+  "cpuLimitsAfter": "unlimited",
+  "source": "kube-startup-cpu-boost",
+  "podUid": "27c4daeb-950a-46c3-8c3e-81b7dbf85a1d",
+  "nodeName": "worker-1",
+  "ownerKind": "Deployment",
+  "ownerName": "api",
+  "podPhase": "Pending",
+  "image": "example/api:v1",
+  "boostTimestamp": "2026-07-15T12:00:00Z",
+  "reason": "Example boost",
+  "timestamp": "2026-07-15T12:00:01Z"
+}

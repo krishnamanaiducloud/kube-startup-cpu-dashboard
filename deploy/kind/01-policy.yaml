@@ -1,0 +1,28 @@
+# Apply this policy before creating the matching Pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: startup-cpu-demo
+---
+apiVersion: autoscaling.x-k8s.io/v1alpha1
+kind: StartupCPUBoost
+metadata:
+  name: demo-boost
+  namespace: startup-cpu-demo
+selector:
+  matchExpressions:
+    - key: app.kubernetes.io/name
+      operator: In
+      values: ["boost-sample"]
+spec:
+  resourcePolicy:
+    containerPolicies:
+      - matchContainers:
+          type: ExactName
+          value: app
+        percentageIncrease:
+          value: 50
+  durationPolicy:
+    podCondition:
+      type: Ready
+      status: "True"

@@ -1,0 +1,47 @@
+{{- if .Values.route.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: boost-dashboard-route
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+    app.kubernetes.io/name: startup-boost-dashboard
+    app.kubernetes.io/component: oauth-proxy
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "metrics.dashboardSelector" . | nindent 4 }}
+  ports:
+    - name: oauth-proxy
+      port: 80
+      targetPort: oauth-proxy
+      protocol: TCP
+---
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: startup-boost-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/hsts_header: max-age=31536000;includeSubDomains
+    haproxy.router.openshift.io/timeout: 30s
+spec:
+  {{- with .Values.route.host }}
+  host: {{ . | quote }}
+  {{- end }}
+  path: /boost-dashboard
+  to:
+    kind: Service
+    name: boost-dashboard-route
+    weight: 100
+  port:
+    targetPort: oauth-proxy
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect
+  wildcardPolicy: None
+{{- end }}

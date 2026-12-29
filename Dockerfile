@@ -1,59 +1,88 @@
-#
-# Production image: Chainguard/Wolfi, OpenShift-compatible, npm removed from runtime.
-# Build:
-#   docker build -t mohankrishna999/kube-startup-cpu-metrics:v21 .
+# syntax=docker/dockerfile:1.12
+ARG NODE_IMAGE=node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+ARG RUNTIME_IMAGE=alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+ARG NPM_VERSION=12.2.3
 
-ARG NODE_IMAGE=cgr.dev/chainguard/node:latest-dev@sha256:56d4f3c02b31d2093d99f10b4653576af8d7bfac6df3ce67893e49e1141534b7
-ARG RUNTIME_IMAGE=cgr.dev/chainguard/wolfi-base:latest@sha256:833c48f1faf32c90e6f9501a2410a9aa28ceb2c594102edd4470053c30efa089
-ARG NPM_VERSION=12.2.2
-ARG WOLFI_REPO_DIGEST=f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc
-ARG APK_REPOSITORY=https://apk.cgr.dev/chainguard
-ARG APK_DOWNLOAD_IMAGE=cgr.dev/chainguard/python:latest-dev@sha256:e0df0ab3cb72380c82f8c5513538152e822a6d8994252663060adea9fdc450c2
+ARG GO_IMAGE=cgr.dev/chainguard/go:latest-dev@sha256:4439c7896e2836d671406c43b89b1897d2c0460c0f5af0bfe2bd11e83bfd3f40
 
-FROM ${RUNTIME_IMAGE} AS runtime-base
-FROM ${NODE_IMAGE} AS node-base
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS ingester-build
 
-FROM ${APK_DOWNLOAD_IMAGE} AS build-packages
-ARG APK_REPOSITORY
-ARG TARGETARCH
 USER root
-COPY --from=node-base /usr/lib/apk/db/installed /tmp/apk-root/usr/lib/apk/db/installed
-COPY --from=node-base /etc/apk/world /tmp/apk-root/etc/apk/world
-COPY --from=node-base /etc/apk/keys/ /etc/apk/keys/
-COPY container/prepare-apk-repository.sh /usr/local/bin/prepare-apk-repository.sh
-RUN --mount=type=cache,id=startup-dashboard-build-apks-${TARGETARCH},target=/tmp/apks,sharing=locked \
-    sh /usr/local/bin/prepare-apk-repository.sh "$APK_REPOSITORY" /tmp/apk-root \
-      ca-certificates-bundle build-base libuv-dev python3 'sqlite-dev>=3.53.0'
 
-FROM node-base AS deps
+WORKDIR /src
+
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG TARGETARCH=amd64
+ENV CGO_ENABLED=0 \
+    GOOS=linux \
+    GOPROXY=${GOPROXY}
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked \
+    go mod download && go mod verify
+
+COPY cmd/ingester/ ./cmd/ingester/
+COPY internal/events/ ./internal/events/
+
+RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,id=log-ingester-go-build,target=/root/.cache/go-build,sharing=locked \
+    GOMAXPROCS=2 go test -p=2 -trimpath -mod=readonly ./...
+
+RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked \
+    --mount=type=cache,id=log-ingester-go-build,target=/root/.cache/go-build,sharing=locked \
+    GOARCH=${TARGETARCH} GOMAXPROCS=2 go build -p=2 -trimpath -mod=readonly \
+    -ldflags="-s -w -extldflags=-static" \
+    -o /out/log-ingester ./cmd/ingester
+
+# Security backport of 3.55.0 FTS5 fixes. Compare our build with the signed
+# package in an isolated stage. Never install an edge package in production.
+FROM ${RUNTIME_IMAGE} AS backports
+WORKDIR /build
+RUN apk --timeout 60 add --no-cache build-base readline-dev python3 abuild openssl tar \
+    && apk --timeout 60 add --no-cache --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main sqlite-libs=3.55.0-r0
+ADD --checksum=sha256:1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8 https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz sqlite.tgz
+ADD --checksum=sha256:4830e2ce627094be922e9f6ecb76eebd2bfa0cd7b380bb9082512959c3e95cce https://github.com/sqlite/sqlite/commit/3504ed01978e059f6cdc1610d91e6ce77b59cd2b.patch 152923.patch
+ADD --checksum=sha256:e3b32a94be1f904b073bf45bd0dbac19dab23658bd010dc464d67e19dced9efb https://github.com/sqlite/sqlite/commit/028c36f0c9d947aae67fe00aa37b7464c6596d7a.patch 154741.patch
+ADD --checksum=sha256:104d79ae121b5c9736413ecf684a8fbcd7ac81f7969617983434aeb9f69cc1c0 https://github.com/sqlite/sqlite/commit/2e21a28e8d6f579abceae3e995797a866e83356e.patch 154740.patch
+ADD --checksum=sha256:0a0e696633ed80f934a94b218636d4f70d02eb590c64a2601f0621007e4aa126 https://github.com/sqlite/sqlite/commit/2f98790dd224128726c92a5771334d50fbab5f3a.patch 154739.patch
+# Keep the post-154741 EOF check, VDBE and subsequent FTS5 fixes together.
+ADD --checksum=sha256:6943d501ffd58b7ba814f1eb0fc9d2ed1bfe6c6ff6e138620499473d6246441c https://github.com/sqlite/sqlite/commit/ef6e3bae4ef5aa837eb6a0eee60c2a570c1bfe78.patch follow-recursive-fts5-content-table.patch
+ADD --checksum=sha256:67590ed435cbaa0acc49bc6c4543d0e26af18e646a6e7b1eaa53417e8e270dd7 https://github.com/sqlite/sqlite/commit/f9cbbafe7690782bd10369169e0576fbdc771180.patch follow-fts5-content-rowid-check.patch
+ADD --checksum=sha256:2a4dbe9a39435fb23400dbd83fb1e37953dfe7287452bbde452c293968fcfddb https://github.com/sqlite/sqlite/commit/64d79a5962b8ab0dbc77526a41efdc3002c740b6.patch follow-result-value-no-pointer.patch
+ADD --checksum=sha256:8c8d21165c63f22890c2c5e54907fd8d9f1fffbea5da35777948ca2069b5b639 https://github.com/sqlite/sqlite/commit/ba0c2b9d4a8f3a74f72b5b6ba05bfc3b711740ed.patch follow-fts5-aux-cursor-eof-recheck.patch
+ADD --checksum=sha256:48ae7003a9165176f90a968be0ac385c9d143d5117a3415f5871e4b757eec44a https://github.com/sqlite/sqlite/commit/16f67c7617d001c700c2d21720dd835aeca9239c.patch token-eof.patch
+ADD --checksum=sha256:71c0fb95364b6d4105da06a99e634e9077233d4828e9fe224ce7fa5a3453b1e5 https://github.com/sqlite/sqlite/commit/a15b130777d681d6c5c4667282cc16cc1190ae36.patch index-colset.patch
+ADD --checksum=sha256:5d829aa64862b16cd30631b2ecae5243515742ee7491af423df654412dc89dc3 https://github.com/sqlite/sqlite/commit/152da2a6123ffc311ffdf24a843fe0f3360a43c0.patch merge-64.patch
+ADD --checksum=sha256:2b8a416fb8b7161e41a938ca06d777fa08f6764fcfc0a9cc56fb8b762ae3ee68 https://github.com/sqlite/sqlite/commit/9191c5ff8636ffec6551f95038c2975f102153c0.patch index-overread.patch
+ADD --checksum=sha256:9c812337be3f1064434fa410d861e87d78ce400a34472aebd883b3a41eaa1a8f https://github.com/sqlite/sqlite/commit/e11b6757431909b93c13ba7b7787669251cf0a35.patch vocab-uaf.patch
+COPY build/apply-sqlite.py build/build-sqlite.sh ./
+RUN sed -i 's/\r$//' build-sqlite.sh && sh build-sqlite.sh
+
+COPY build/package-sqlite.sh ./
+RUN --mount=type=tmpfs,target=/sign sed -i 's/\r$//' package-sqlite.sh && sh package-sqlite.sh
+
+# Retain source provenance without copying the temporary signing key.
+FROM backports AS sqlite-proof
+COPY build/metadata.py ./
+RUN --network=none python3 -IB metadata.py
+
+FROM ${NODE_IMAGE} AS deps
 ARG NPM_VERSION
-ARG WOLFI_REPO_DIGEST
-ARG APK_REPOSITORY
-
-USER root
-
-WORKDIR /opt/app
-
-COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
-RUN --mount=type=bind,from=build-packages,source=/runtime-repository,target=/runtime-repository \
-  echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
-  && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
-  && printf '%s\n' /runtime-repository > /etc/apk/repositories \
-  && apk --no-network --no-progress add --no-cache $(cat /runtime-repository/constraints) \
-  && printf '%s\n' "$APK_REPOSITORY" > /etc/apk/repositories
-
+WORKDIR /opt/app/cmd/dashboard
+RUN apk upgrade --no-cache \
+  && apk add --no-cache build-base python3 libuv-dev 'sqlite-dev>=3.54.1'
 RUN npm install --global "npm@${NPM_VERSION}" \
   && hash -r \
   && test "$(npm --version)" = "${NPM_VERSION}"
 
-COPY package*.json ./
-COPY db/sqlite-version.js ./db/sqlite-version.js
-COPY scripts/check-sqlite-version.js ./scripts/check-sqlite-version.js
+COPY cmd/dashboard/package*.json ./
+COPY cmd/dashboard/db/sqlite-version.js ./db/sqlite-version.js
+COPY cmd/dashboard/scripts/check-sqlite-version.js ./scripts/check-sqlite-version.js
 RUN MAKEFLAGS='-j1' \
     npm_config_foreground_scripts=true \
     npm_config_build_from_source=true \
     npm_config_sqlite=/usr \
-    npm_config_nodedir=/usr \
+    npm_config_nodedir=/usr/local \
     npm_config_maxsockets=4 \
     npm_config_fetch_timeout=30000 \
     npm_config_fetch_retries=3 \
@@ -63,82 +92,63 @@ RUN MAKEFLAGS='-j1' \
   && MINIMUM_SQLITE_VERSION_EXCLUSIVE=3.52.0 npm run check:sqlite-version \
   && readelf -d node_modules/sqlite3/build/Release/node_sqlite3.node \
     | grep -q 'Shared library: \[libsqlite3.so.0\]' \
-  # sqlite3 invokes prebuild-install only while installing. The addon above is
-  # already compiled and verified, so do not copy this EOL build helper into
-  # the runtime image.
   && rm -rf node_modules/prebuild-install \
   && test ! -e node_modules/prebuild-install \
   && npm cache clean --force
 
-ENV APP_DIR=/opt/app \
+# Keep these checks on the path to the final image. Only runtime files are
+# copied out of this stage, so tests, npm and the compiler stay behind.
+FROM deps AS dashboard-test
+COPY internal/events/ /opt/app/internal/events/
+RUN node /opt/app/internal/events/generate.js --check
+COPY cmd/dashboard/server.js ./
+COPY cmd/dashboard/db/ ./db/
+COPY cmd/dashboard/public/ ./public/
+COPY cmd/dashboard/test/ ./test/
+COPY cmd/dashboard/test-support/ ./test-support/
+RUN --network=none npm run check
+
+# Use the same musl ABI for the build and runtime. Keep the upgraded APK
+# database with the runtime, without distributing npm or the build tools.
+FROM ${RUNTIME_IMAGE} AS rootfs
+# Bind both Node's built-in database and the native addon to a single
+# patched SQLite. Restrict the ephemeral key to this one offline APK.
+RUN --mount=type=bind,from=backports,source=/out,target=/tmp/backports,ro \
+    apk upgrade --no-cache \
+    && apk --no-network --keys-dir /tmp/backports/keys add /tmp/backports/sqlite-libs-3.55.0_p2-r0.apk \
+    && apk add --no-cache ca-certificates-bundle libatomic libstdc++ icu-data-full 'nodejs=26.15.1-r0' \
+    && apk --no-network info -e 'sqlite-libs=3.55.0_p2-r0' \
+    && test "$(node --version)" = v26.15.1 \
+    && ldd /usr/bin/node | grep 'libsqlite3.so.0' \
+    && node -e 'const db = new (require("node:sqlite").DatabaseSync)(":memory:"); if (db.prepare("select sqlite_version() as v").get().v !== "3.55.0") process.exit(1)' \
+    && addgroup -S -g 65532 nonroot \
+    && adduser -S -D -u 65532 -G nonroot -h /home/nonroot nonroot
+
+COPY --from=sqlite-proof /pkg/var/lib/db/sbom /var/lib/db/sbom
+
+# Writable mount points for SQLite and optional ingester TLS certificates.
+RUN mkdir -p /data /certs && chown 65532:0 /data /certs && chmod 0770 /data /certs
+
+FROM scratch AS runtime
+COPY --from=rootfs / /
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    APP_DIR=/opt/app \
     DATA_DIR=/data \
     NODE_ENV=production \
     PORT=8080
-
-WORKDIR ${APP_DIR}
-
-COPY package.json server.js ./
-COPY db ./db
-COPY public ./public
-
-RUN mkdir -p "${APP_DIR}" "${DATA_DIR}" \
-  && chown -R 1001:0 "${APP_DIR}" "${DATA_DIR}" \
-  && chmod -R g=u "${APP_DIR}" "${DATA_DIR}"
-
-FROM deps AS test
-COPY test ./test
-COPY test-support ./test-support
-RUN npm test
-
-FROM ${APK_DOWNLOAD_IMAGE} AS runtime-packages
-ARG APK_REPOSITORY
-ARG TARGETARCH
-USER root
-COPY --from=runtime-base /usr/lib/apk/db/installed /tmp/apk-root/usr/lib/apk/db/installed
-COPY --from=runtime-base /etc/apk/world /tmp/apk-root/etc/apk/world
-COPY --from=runtime-base /etc/apk/keys/ /etc/apk/keys/
-COPY container/prepare-apk-repository.sh /usr/local/bin/prepare-apk-repository.sh
-RUN --mount=type=cache,id=startup-dashboard-runtime-apks-${TARGETARCH},target=/tmp/apks,sharing=locked \
-    sh /usr/local/bin/prepare-apk-repository.sh "$APK_REPOSITORY" /tmp/apk-root \
-      'glibc>=2.44-r8' ca-certificates-bundle libstdc++ 'nodejs-26>=26.12.1-r0' 'sqlite-libs>=3.53.0'
-
-FROM runtime-base AS runtime
-ARG WOLFI_REPO_DIGEST
-ARG APK_REPOSITORY
-
-USER root
-
-ENV APP_DIR=/opt/app \
-    DATA_DIR=/data \
-    NODE_ENV=production \
-    PORT=8080
-
-COPY wolfi-signing.rsa.pub /tmp/wolfi-signing.rsa.pub
-RUN --mount=type=bind,from=runtime-packages,source=/runtime-repository,target=/runtime-repository \
-  echo "${WOLFI_REPO_DIGEST}  /tmp/wolfi-signing.rsa.pub" | sha256sum -c - \
-  && mv /tmp/wolfi-signing.rsa.pub /etc/apk/keys/wolfi-signing.rsa.pub \
-  && printf '%s\n' /runtime-repository > /etc/apk/repositories \
-  && apk --no-network --no-progress add --no-cache $(cat /runtime-repository/constraints) \
-  && glibc_version="$(awk '/^P:/ { package=$0 } /^V:/ && package == "P:glibc-2.44" { sub(/^V:/, ""); print; exit }' /usr/lib/apk/db/installed)" \
-  && test -n "$glibc_version" \
-  && glibc_comparison="$(apk version -t "$glibc_version" 2.44-r8)" \
-  && test "$glibc_comparison" != '<' \
-  && printf '%s\n' "$APK_REPOSITORY" > /etc/apk/repositories \
-  && rm -rf /root/.npm /var/cache/apk/*
-
-WORKDIR ${APP_DIR}
-
-COPY --from=deps --chown=65532:0 /opt/app/node_modules ./node_modules
-COPY --from=deps --chown=65532:0 /opt/app/server.js ./
-COPY --from=deps --chown=65532:0 /opt/app/db ./db
-COPY --from=deps --chown=65532:0 /opt/app/public ./public
-COPY --from=deps --chown=65532:0 /data /data
+WORKDIR /opt/app
+COPY --from=ingester-build /out/log-ingester /usr/local/bin/log-ingester
+COPY --from=dashboard-test /opt/app/cmd/dashboard/node_modules ./cmd/dashboard/node_modules
+COPY --from=dashboard-test /opt/app/cmd/dashboard/server.js ./cmd/dashboard/
+COPY --from=dashboard-test /opt/app/cmd/dashboard/db ./cmd/dashboard/db
+COPY --from=dashboard-test /opt/app/cmd/dashboard/public ./cmd/dashboard/public
+COPY --from=dashboard-test /opt/app/internal/events/events.generated.js ./internal/events/
+COPY --chmod=0555 build/entrypoint.sh /usr/local/bin/kube-startup-cpu-metrics
+COPY build/healthcheck.cjs ./healthcheck.cjs
 
 USER 65532:0
-
-EXPOSE 8080
-
-HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8080) + '/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
-
-CMD ["node", "server.js"]
+EXPOSE 8080 8443
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["/usr/bin/node", "/opt/app/healthcheck.cjs"]
+ENTRYPOINT ["/usr/local/bin/kube-startup-cpu-metrics"]
+CMD ["dashboard"]

@@ -1,0 +1,2 @@
+# Configure database.sqlite.storageClass if the cluster lacks a default.
+platform: rancher

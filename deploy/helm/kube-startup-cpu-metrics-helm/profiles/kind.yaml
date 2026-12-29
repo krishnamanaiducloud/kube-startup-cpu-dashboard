@@ -1,0 +1,6 @@
+# Load the matching application image into the Kind nodes before installing.
+platform: kind
+image:
+  pullPolicy: Never
+ingester:
+  replicas: 1

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "BoostEvent",
+  "description": "Canonical event for POST /api/boost-events after legacy aliases are resolved. The ingester always emits eventUid and timestamp. Other clients may omit either field.",
+  "type": "object",
+  "required": ["boostName", "namespace", "pod", "container", "eventType"],
+  "properties": {
+    "eventUid": {
+      "type": "string",
+      "x-aliases": ["event_uid"],
+      "x-go-name": "EventUID",
+      "x-go-emit-empty": true
+    },
+    "boostName": { "type": "string", "minLength": 1, "x-aliases": ["boost_name", "boost"] },
+    "namespace": { "type": "string", "minLength": 1 },
+    "pod": { "type": "string", "minLength": 1 },
+    "container": { "type": "string", "minLength": 1 },
+    "eventType": { "type": "string", "enum": ["increase", "revert"], "x-aliases": ["event_type"] },
+    "cpuRequestsBefore": { "type": "string", "x-go-name": "CPURequestsBefore", "x-aliases": ["cpu_requests_before"] },
+    "cpuLimitsBefore": { "type": "string", "x-go-name": "CPULimitsBefore", "x-aliases": ["cpu_limits_before"] },
+    "cpuRequestsAfter": { "type": "string", "x-go-name": "CPURequestsAfter", "x-aliases": ["cpu_requests_after"] },
+    "cpuLimitsAfter": { "type": "string", "x-go-name": "CPULimitsAfter", "x-aliases": ["cpu_limits_after"] },
+    "source": { "type": "string", "default": "kube-startup-cpu-boost" },
+    "podUid": { "type": "string", "x-go-name": "PodUID", "x-aliases": ["pod_uid"] },
+    "nodeName": { "type": "string", "x-aliases": ["node_name"] },
+    "ownerKind": { "type": "string", "x-aliases": ["owner_kind"] },
+    "ownerName": { "type": "string", "x-aliases": ["owner_name"] },
+    "podPhase": { "type": "string", "x-aliases": ["pod_phase"] },
+    "image": { "type": "string" },
+    "boostTimestamp": { "type": "string", "x-aliases": ["boost_timestamp"] },
+    "reason": { "type": "string" },
+    "timestamp": { "type": "string", "x-go-emit-empty": true }
+  }
+}

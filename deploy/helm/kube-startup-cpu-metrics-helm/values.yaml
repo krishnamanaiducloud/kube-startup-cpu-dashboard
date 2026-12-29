@@ -1,0 +1,77 @@
+# The controller is installed independently. Empty namespace follows the release.
+controller:
+  namespace: ""
+  labelSelector: control-plane=controller-manager
+  container: manager
+
+platform: kubernetes
+image:
+  repository: docker.io/mohankrishna999/kube-startup-cpu-metrics
+  tag: "" # Uses Chart.appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+database:
+  mode: sqlite
+  sqlite:
+    # Leave empty ONLY for new installations. See README before migration.
+    existingClaim: ""
+    size: 10Gi
+    storageClass: ""
+  postgres:
+    existingSecret: "" # Must contain a nonempty DATABASE_URL.
+    replicas: 3
+
+dashboard:
+  # Empty selects 30 days for a new managed claim and no deletion for
+  # externally managed storage. Set 0 explicitly to disable retention.
+  retentionDays: ""
+  env:
+    RETENTION_INTERVAL_HOURS: "6"
+    MAX_EXPORT_ROWS: "10000"
+    MAX_API_ROWS: "200"
+    DEFAULT_API_ROWS: "100"
+    RATE_LIMIT_WINDOW_MS: "60000"
+    READ_RATE_LIMIT_MAX: "600"
+    INGEST_RATE_LIMIT_MAX: "12000"
+    UI_REFRESH_INTERVAL_MS: "30000"
+    JSON_BODY_LIMIT: 64kb
+    SQLITE_BUSY_TIMEOUT_MS: "5000"
+    PGPOOL_MAX: "10"
+    PG_IDLE_TIMEOUT_MS: "30000"
+    PG_CONNECTION_TIMEOUT_MS: "5000"
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+
+ingester:
+  replicas: 2
+  env:
+    LEADER_ELECTION_LEASE_DURATION: 15s
+    LEADER_ELECTION_RENEW_DEADLINE: 10s
+    LEADER_ELECTION_RETRY_PERIOD: 2s
+    DASHBOARD_WORKERS: "2"
+    DASHBOARD_QUEUE_SIZE: "1000"
+    DASHBOARD_TIMEOUT: 10s
+    DASHBOARD_MAX_RETRIES: "3"
+    DASHBOARD_RETRY_TRANSIENT_FOREVER: "true"
+    DASHBOARD_RETRY_BASE_DELAY: 500ms
+    POD_LIST_INTERVAL: 15s
+    LOG_LOOKBACK: 5m
+    SHUTDOWN_TIMEOUT: 45s
+  resources:
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {cpu: 250m, memory: 256Mi}
+
+# The dashboard stays private unless one of these integrations is enabled.
+route:
+  enabled: false
+  host: ""
+  existingSecret: boost-dashboard-oauth
+  proxyImage: quay.io/oauth2-proxy/oauth2-proxy:v7.15.3@sha256:10a1165743a192e1940b4708fb9647027185ce11a681a1c5519b442ff7f1f561
+istio:
+  enabled: false
+  hosts: []
+  gateways: []
+  ingressNamespace: istio-system
+  trustDomain: cluster.local

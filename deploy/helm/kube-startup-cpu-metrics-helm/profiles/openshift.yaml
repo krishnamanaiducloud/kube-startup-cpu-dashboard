@@ -1,0 +1,2 @@
+# Let the namespace SCC assign user and group IDs. No custom SCC needed.
+platform: openshift

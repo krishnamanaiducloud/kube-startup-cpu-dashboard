@@ -1,0 +1,12 @@
+# Use an existing TLS Gateway. Replace the public host and Gateway reference.
+# Both workloads require mesh injection and mTLS. Configure RequestAuthentication
+# to validate the browser JWT at the dashboard. Only authenticated reads pass
+# the dashboard policy. The log ingester writes via its mesh service identity.
+istio:
+  enabled: true
+  hosts:
+    - dashboard.example.com
+  gateways:
+    - istio-system/public-gateway
+  ingressNamespace: istio-system
+  trustDomain: cluster.local

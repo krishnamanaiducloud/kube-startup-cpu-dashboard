@@ -1,0 +1,77 @@
+{{- if .Values.istio.enabled }}
+{{- if or (empty .Values.istio.hosts) (empty .Values.istio.gateways) }}
+{{- fail "Istio requires istio.hosts and istio.gateways for the existing authenticated gateway" }}
+{{- end }}
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: startup-boost-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+spec:
+  hosts:
+    {{- toYaml .Values.istio.hosts | nindent 4 }}
+  gateways:
+    {{- toYaml .Values.istio.gateways | nindent 4 }}
+  http:
+    - name: dashboard-path-prefix
+      match:
+        {{- range $method := list "GET" "OPTIONS" }}
+        - uri:
+            exact: /boost-dashboard
+          method:
+            exact: {{ $method }}
+        - uri:
+            prefix: /boost-dashboard/
+          method:
+            exact: {{ $method }}
+        {{- end }}
+      corsPolicy:
+        allowOrigins:
+          {{- range .Values.istio.hosts }}
+          - exact: {{ printf "https://%s" . | quote }}
+          {{- end }}
+        allowMethods: ["GET", "OPTIONS"]
+        allowHeaders: ["*"]
+        allowCredentials: false
+      route:
+        - destination:
+            host: boost-dashboard
+            port:
+              number: 80
+      timeout: 30s
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: startup-boost-dashboard-authenticated-access
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "metrics.dashboardSelector" . | nindent 6 }}
+  action: ALLOW
+  rules:
+    - to:
+        - operation:
+            methods: ["GET"]
+            paths: ["/health/live", "/health/ready"]
+    - from:
+        - source:
+            requestPrincipals: ["*"]
+      to:
+        - operation:
+            methods: ["GET", "OPTIONS"]
+            paths: ["/boost-dashboard", "/boost-dashboard/*"]
+    - from:
+        - source:
+            principals:
+              - {{ printf "%s/ns/%s/sa/%s" (required "istio.trustDomain is required" .Values.istio.trustDomain) .Release.Namespace (include "metrics.ingesterSA" .) | quote }}
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/api/boost-events", "/boost-dashboard/api/boost-events"]
+{{- end }}

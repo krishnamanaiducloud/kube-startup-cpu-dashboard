@@ -1,4 +1,31 @@
-node_modules/
+# Local build output and dependencies
+/node_modules/
+**/node_modules/
+/out/
+/dist/
+/log-ingester
+/kube-startup-cpu-log-ingester
+*.exe
+*.exe~
+*.test
+*.out
+*.tgz
+**/__pycache__/
+*.pyc
+
+# Runtime state
 data/
 *.db
+*.db-*
 *.log
+.env
+.env.*
+*.private.yaml
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

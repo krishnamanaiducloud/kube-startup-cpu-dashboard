@@ -1,0 +1,26 @@
+{{- $services := list "boost-dashboard" "startup-boost-dashboard" }}
+{{- if eq .Values.database.mode "sqlite" }}
+{{- $services = append $services "startup-boost-dashboard-headless" }}
+{{- end }}
+{{- range $name := $services }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" $ | nindent 4 }}
+    {{- include "metrics.dashboardSelector" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  {{- if eq $name "startup-boost-dashboard-headless" }}
+  clusterIP: None
+  {{- end }}
+  selector:
+    {{- include "metrics.dashboardSelector" $ | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ ternary 8080 80 (eq $name "startup-boost-dashboard-headless") }}
+      targetPort: http
+{{- end }}

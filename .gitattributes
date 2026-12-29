@@ -1,2 +1,9 @@
-container/*.sh text eol=lf
-wolfi-signing.rsa.pub text eol=lf
+* text=auto
+*.png -text
+*.sh text eol=lf
+*.py text eol=lf
+*.go text eol=lf
+*.yaml text eol=lf
+*.tpl text eol=lf
+internal/events/* text eol=lf
+Dockerfile text eol=lf

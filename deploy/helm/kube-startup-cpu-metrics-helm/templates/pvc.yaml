@@ -1,0 +1,24 @@
+{{- if and (eq .Values.database.mode "sqlite") (not .Values.database.sqlite.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "metrics.claim" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+    {{- include "metrics.dashboardSelector" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+    {{- if ne .Values.platform "openshift" }}
+    kube-startup-cpu-metrics/sqlite-id: {{ include "metrics.sqliteID" . | quote }}
+    {{- end }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  volumeMode: Filesystem
+  {{- with .Values.database.sqlite.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.database.sqlite.size | quote }}
+{{- end }}

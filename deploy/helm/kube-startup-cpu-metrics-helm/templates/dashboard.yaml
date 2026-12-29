@@ -1,0 +1,172 @@
+{{- $sqlite := eq .Values.database.mode "sqlite" -}}
+{{- $db := .Values.database -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+    {{- include "metrics.dashboardSelector" . | nindent 4 }}
+  annotations:
+    kube-startup-cpu-metrics/storage: {{ include "metrics.storage" . | quote }}
+spec:
+  replicas: {{ ternary 1 $db.postgres.replicas $sqlite }}
+  revisionHistoryLimit: 3
+  minReadySeconds: 5
+  strategy:
+    {{- if $sqlite }}
+    type: Recreate
+    {{- else }}
+    {{- include "metrics.rolling" . | nindent 4 }}
+    {{- end }}
+  selector:
+    matchLabels:
+      {{- include "metrics.dashboardSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "metrics.dashboardSelector" . | nindent 8 }}
+        {{- if .Values.istio.enabled }}
+        sidecar.istio.io/inject: "true"
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+        {{- if ne .Values.platform "openshift" }}
+        {{- $id := "65532" }}
+        {{- if $sqlite }}
+        {{- $id = include "metrics.sqliteID" . }}
+        {{- end }}
+        runAsUser: {{ $id }}
+        runAsGroup: {{ $id }}
+        {{- if $sqlite }}
+        fsGroup: {{ $id }}
+        fsGroupChangePolicy: OnRootMismatch
+        {{- end }}
+        {{- end }}
+      {{- if not $sqlite }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "metrics.dashboardSelector" . | nindent 14 }}
+      {{- end }}
+      {{- if and $sqlite (or $db.sqlite.existingClaim .Release.IsUpgrade) }}
+      # Never let SQLite silently create a new database on a migration or upgrade.
+      initContainers:
+        - name: verify-existing-database
+          {{- include "metrics.image" . | nindent 10 }}
+          command: ["/usr/bin/node", "-e"]
+          args:
+            - |
+              const { DatabaseSync } = require("node:sqlite");
+              const db = new DatabaseSync("/data/boost-metrics.db", { readOnly: true });
+              db.prepare("SELECT 1 FROM boosts LIMIT 1").get();
+              db.close();
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+          securityContext:
+            {{- include "metrics.securityContext" . | nindent 12 }}
+      {{- end }}
+      containers:
+        - name: dashboard
+          {{- include "metrics.image" . | nindent 10 }}
+          args: ["dashboard"]
+          env:
+            - name: PORT
+              value: "8080"
+            - name: RETENTION_DAYS
+              value: {{ include "metrics.retentionDays" . | quote }}
+            {{- if $sqlite }}
+            - name: DATA_DIR
+              value: /data
+            - name: SQLITE_TMPDIR
+              value: /data/tmp
+            {{- else }}
+            - name: REQUIRE_POSTGRES
+              value: "true"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $db.postgres.existingSecret | quote }}
+                  key: DATABASE_URL
+            {{- end }}
+            {{- if or .Values.route.enabled .Values.istio.enabled }}
+            - name: BASE_PATH
+              value: /boost-dashboard
+            - name: TRUST_PROXY_HOPS
+              value: "1"
+            {{- end }}
+            {{- range $key, $value := .Values.dashboard.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet: {path: /health/ready, port: http}
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 30
+            timeoutSeconds: 3
+          resources:
+            {{- toYaml .Values.dashboard.resources | nindent 12 }}
+          securityContext:
+            {{- include "metrics.securityContext" . | nindent 12 }}
+          volumeMounts:
+            {{- if $sqlite }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+        {{- if .Values.route.enabled }}
+        {{- include "metrics.oauthProxy" . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- if $sqlite }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "metrics.claim" . | quote }}
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+{{- if not $sqlite }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "metrics.dashboardSelector" . | nindent 6 }}
+{{- end }}
