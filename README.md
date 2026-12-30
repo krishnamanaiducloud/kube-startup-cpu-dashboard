@@ -158,3 +158,34 @@ Chart tests need PyYAML and Helm. The native SQLite binding needs a compatible N
 Copyright 2026 Mohankrishna Podile
 
 Kube Startup CPU Dashboard is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions. Google's kube-startup-cpu-boost is a separate Google project distributed under [its own license](https://github.com/google/kube-startup-cpu-boost/blob/main/LICENSE).
+
+## Local release signing
+
+Use [the release public key](https://raw.githubusercontent.com/krishnamanaiducloud/kube-startup-cpu-dashboard/main/cosign.pub) to verify signatures from this signing identity.
+The fingerprint is the uppercase SHA-256 of the DER SubjectPublicKeyInfo.
+It is `F5633256A9BA53D76A1C9C73FC408ACD46565C94CFCB9154910EE0B15AD53F92`. A chart annotation alone cannot establish a signature.
+
+After the product tests, scans and local installation checks, review both
+OCI manifest digests against the build evidence. Use Python 3.10+, PyYAML,
+OpenSSL, ORAS and Cosign 3 in a trusted local terminal. Set `COSIGN_KEY`
+to the path of the encrypted private key outside Git. Use the same version
+for the chart, appVersion and production image. Preserve existing tags.
+The following step is mandatory for a release to succeed.
+
+```sh
+python3 scripts/sign_release.py "$VERSION" "$IMAGE_DIGEST" "$CHART_DIGEST" || exit 1
+python3 scripts/sign_release.py --verify-only "$VERSION" "$IMAGE_DIGEST" "$CHART_DIGEST" || exit 1
+```
+
+Before uploading, use `--preflight` with the same arguments to check the version, key and signing inputs. Publish only unused tags. Confirm the anonymous installation after signing.
+
+The first command prompts locally and publishes legacy Cosign signatures by
+digest. Both commands check the tag bindings, public key, Helm layer and
+verified signatures. Stop on any failure. Never overwrite a release to retry
+signing. For older releases with independent version numbers, verify the
+exact manifest references from the release record directly.
+
+```sh
+cosign verify --new-bundle-format=false --key cosign.pub "docker.io/mohankrishna999/kube-startup-cpu-dashboard@$IMAGE_DIGEST"
+cosign verify --new-bundle-format=false --key cosign.pub "ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard@$CHART_DIGEST"
+```

@@ -421,3 +421,7 @@ The dashboard captured all 182 expected events across the warm-ups and measured 
 Copyright 2026 Mohankrishna Podile
 
 [Apache License 2.0](https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard/blob/main/LICENSE). Google distributes its booster separately under its own license.
+
+## Signature verification
+
+For releases signed with the [Cosign release key](https://raw.githubusercontent.com/krishnamanaiducloud/kube-startup-cpu-dashboard/main/cosign.pub), check the SHA-256 fingerprint of the DER public key against `artifacthub.io/signKey` and a trusted copy. Verify the immutable chart manifest digest using `cosign verify --key cosign.pub --new-bundle-format=false ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard@sha256:<digest>`. The Signed badge depends on registry evidence for each version.
