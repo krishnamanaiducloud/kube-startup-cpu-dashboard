@@ -1,15 +1,15 @@
-# Kube Startup CPU Metrics
+# Kube Startup CPU Dashboard
 
-This chart installs the ingester and dashboard as two Deployments using one application image. It records searchable per-pod boost history and CPU requests and limits before and after each event. It does not measure a startup latency improvement.
+This chart installs the ingester and dashboard as two Deployments using one application image. It records searchable per-pod boost history and CPU requests and limits before and after each event. Use a separate observer to measure startup latency.
 
 [Google's kube-startup-cpu-boost](https://github.com/google/kube-startup-cpu-boost) is an external prerequisite. The ingester needs access to the controller's structured JSON logs. The application reads workload metadata across namespaces and only reads logs in the controller namespace. It uses a Lease in the release namespace.
 
 ## First install on a fresh cluster
 
-The version in this working tree is for local testing. Make the matching image available on the cluster before installing. For Kind, load it into the nodes and include `-f profiles/kind.yaml`. Run this command from the chart directory for a new database only.
+Install both components for a new database.
 
 ```sh
-helm upgrade --install history . -n kube-startup-cpu-boost-system
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.0 -n kube-startup-cpu-boost-system --wait
 ```
 
 The default controller namespace follows the release. Set `controller.namespace` when they differ. Match `controller.labelSelector` and `controller.container` to the running controller. The installer needs permission to create a ClusterRole and binding, namespace Roles and bindings for both components, and to inspect Pods, Deployments, StatefulSets and PVCs for storage checks. The dashboard does not mount a service account token.
@@ -55,3 +55,9 @@ Pass one file with `-f profiles/<name>.yaml` and review storage and controller s
 - `istio` requires an existing TLS Gateway, sidecar injection, mesh mTLS and a RequestAuthentication policy that verifies the browser JWT. Set the hosts, gateway, ingress namespace and trust domain in the profile.
 
 The Route and Istio profiles are mutually exclusive. Their NetworkPolicies assume trusted clients in the application namespace. Rendering a profile checks the templates only. Validate cluster-specific admission, storage, RBAC and networking on each target.
+
+## License
+
+Copyright 2026 Mohankrishna Podile
+
+[Apache License 2.0](https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard/blob/main/LICENSE). Google distributes its booster separately under its own license.

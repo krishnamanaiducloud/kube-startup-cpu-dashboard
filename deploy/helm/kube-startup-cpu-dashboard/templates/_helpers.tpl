@@ -1,5 +1,5 @@
 {{- define "metrics.labels" -}}
-app.kubernetes.io/part-of: kube-startup-cpu-metrics
+app.kubernetes.io/part-of: kube-startup-cpu-dashboard
 app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" | quote }}

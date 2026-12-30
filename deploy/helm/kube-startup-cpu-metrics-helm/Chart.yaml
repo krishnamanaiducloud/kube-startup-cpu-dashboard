@@ -1,7 +1,0 @@
-apiVersion: v2
-name: kube-startup-cpu-metrics-helm
-description: Persistent per-pod boost history for an existing kube-startup-cpu-boost controller.
-type: application
-version: 0.1.0-local.1
-appVersion: "0.1.0-local.1"
-keywords: [kubernetes, cpu, startup, observability]

@@ -9,7 +9,7 @@ metadata:
     {{- include "metrics.labels" . | nindent 4 }}
     {{- include "metrics.dashboardSelector" . | nindent 4 }}
   annotations:
-    kube-startup-cpu-metrics/storage: {{ include "metrics.storage" . | quote }}
+    kube-startup-cpu-dashboard/storage: {{ include "metrics.storage" . | quote }}
 spec:
   replicas: {{ ternary 1 $db.postgres.replicas $sqlite }}
   revisionHistoryLimit: 3

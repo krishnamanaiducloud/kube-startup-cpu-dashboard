@@ -759,7 +759,7 @@ async function startInternal({ database, port = PORT } = {}) {
   const address = server.address();
   const listeningPort = address && typeof address === "object" ? address.port : port;
   console.log(
-    `Startup CPU Boost Dashboard listening on port ${listeningPort} ` +
+    `Kube Startup CPU Dashboard listening on port ${listeningPort} ` +
       `basePath=${BASE_PATH}`
   );
 

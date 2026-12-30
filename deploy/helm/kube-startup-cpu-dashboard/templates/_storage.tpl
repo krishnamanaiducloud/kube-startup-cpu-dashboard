@@ -10,7 +10,8 @@
 {{- end }}
 
 {{- define "metrics.claimID" -}}
-{{- $id := dig "metadata" "annotations" "kube-startup-cpu-metrics/sqlite-id" "1001" . -}}
+{{- $annotations := dig "metadata" "annotations" (dict) . -}}
+{{- $id := include "metrics.storedValue" (list $annotations "sqlite-id" "1001") -}}
 {{- if not (has $id (list "1001" "65532")) -}}
   {{- fail "Unexpected SQLite PVC identity. Verify the volume owner before reusing this claim." -}}
 {{- end -}}
@@ -46,7 +47,7 @@ postgres/{{ .Values.database.postgres.existingSecret }}
       {{- end }}
     {{- end }}
   {{- end }}
-  {{- if ne (get $annotations "kube-startup-cpu-metrics/storage") (include "metrics.storage" $root) }}
+  {{- if ne (include "metrics.storedValue" (list $annotations "storage" "")) (include "metrics.storage" $root) }}
     {{- fail "Cannot change an installed database backend, SQLite claim, claim ownership or PostgreSQL Secret in place. Preserve and migrate the data separately." }}
   {{- end }}
 {{- else if $root.Release.IsUpgrade }}
@@ -119,4 +120,17 @@ postgres/{{ .Values.database.postgres.existingSecret }}
     {{- end }}
   {{- end }}
 {{- end }}
+{{- end }}
+
+{{/* Read pre-rename metadata on existing installations. Never guess when keys disagree. */}}
+{{- define "metrics.storedValue" -}}
+{{- $annotations := index . 0 -}}
+{{- $key := printf "kube-startup-cpu-dashboard/%s" (index . 1) -}}
+{{- $previous := printf "kube-startup-cpu-metrics/%s" (index . 1) -}}
+{{- if and (hasKey $annotations $key) (hasKey $annotations $previous) (ne (get $annotations $key) (get $annotations $previous)) -}}
+  {{- fail "Conflicting database annotations. Verify the previous storage and volume owner." -}}
+{{- end -}}
+{{- if hasKey $annotations $key -}}{{ get $annotations $key }}
+{{- else if hasKey $annotations $previous -}}{{ get $annotations $previous }}
+{{- else -}}{{ index . 2 }}{{- end -}}
 {{- end }}

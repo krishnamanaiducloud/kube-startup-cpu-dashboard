@@ -21,3 +21,5 @@
 **/*.log
 **/*.test
 **/*.exe
+!LICENSE
+!NOTICE

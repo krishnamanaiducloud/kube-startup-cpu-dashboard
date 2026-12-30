@@ -8,7 +8,7 @@ const { X509Certificate } = require("node:crypto");
 // Docker starts this process separately, so inspect the exec'd entrypoint
 // (or the component argument retained by docker --init).
 const args = fs.readFileSync("/proc/1/cmdline", "utf8").split("\0");
-const ingester = args.includes("/usr/local/bin/log-ingester") || args.includes("ingester");
+const ingester = args.includes("/usr/local/bin/ingester") || args.includes("ingester");
 if (!ingester && !args.includes("/opt/app/cmd/dashboard/server.js") && !args.includes("dashboard")) {
   process.exit(1);
 }

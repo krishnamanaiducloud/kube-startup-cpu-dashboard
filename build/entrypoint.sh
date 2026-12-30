@@ -16,9 +16,9 @@ if [ "$#" -eq 1 ]; then
             fi
             exec /usr/bin/node /opt/app/cmd/dashboard/server.js
             ;;
-        ingester)  exec /usr/local/bin/log-ingester ;;
+        ingester)  exec /usr/local/bin/ingester ;;
     esac
 fi
 
-echo "Usage: kube-startup-cpu-metrics {dashboard|ingester}" >&2
+echo "Usage: kube-startup-cpu-dashboard {dashboard|ingester}" >&2
 exit 64

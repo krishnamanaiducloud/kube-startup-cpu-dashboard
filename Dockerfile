@@ -32,7 +32,19 @@ RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked 
     --mount=type=cache,id=log-ingester-go-build,target=/root/.cache/go-build,sharing=locked \
     GOARCH=${TARGETARCH} GOMAXPROCS=2 go build -p=2 -trimpath -mod=readonly \
     -ldflags="-s -w -extldflags=-static" \
-    -o /out/log-ingester ./cmd/ingester
+    -o /out/ingester ./cmd/ingester
+
+# Distribute the notices and license terms for the modules linked into the Go binary.
+RUN --mount=type=cache,id=log-ingester-go-mod,target=/go/pkg/mod,sharing=locked \
+    set -eu; mkdir -p /licenses; \
+    go list -mod=readonly -deps -f '{{if .Module}}{{if not .Module.Main}}{{.Module.Path}}@{{.Module.Version}} {{.Module.Dir}}{{end}}{{end}}' ./cmd/ingester > /tmp/deps; \
+    sort -u /tmp/deps | while read -r module dir; do \
+      [ -n "$module" ] || continue; \
+      mkdir -p "/licenses/$module"; \
+      for file in "$dir"/LICENSE* "$dir"/NOTICE* "$dir"/COPYING* "$dir"/PATENTS*; do \
+        if [ -f "$file" ]; then cp "$file" "/licenses/$module/"; fi; \
+      done; \
+    done
 
 # Security backport of 3.55.0 FTS5 fixes. Compare our build with the signed
 # package in an isolated stage. Never install an edge package in production.
@@ -130,6 +142,12 @@ COPY --from=sqlite-proof /pkg/var/lib/db/sbom /var/lib/db/sbom
 RUN mkdir -p /data /certs && chown 65532:0 /data /certs && chmod 0770 /data /certs
 
 FROM scratch AS runtime
+LABEL org.opencontainers.image.title="Kube Startup CPU Dashboard" \
+      org.opencontainers.image.version="0.1.0" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard"
+COPY LICENSE NOTICE /usr/share/licenses/kube-startup-cpu-dashboard/
+COPY --from=ingester-build /licenses/ /usr/share/licenses/ingester/
 COPY --from=rootfs / /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     APP_DIR=/opt/app \
@@ -137,18 +155,18 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     NODE_ENV=production \
     PORT=8080
 WORKDIR /opt/app
-COPY --from=ingester-build /out/log-ingester /usr/local/bin/log-ingester
+COPY --from=ingester-build /out/ingester /usr/local/bin/ingester
 COPY --from=dashboard-test /opt/app/cmd/dashboard/node_modules ./cmd/dashboard/node_modules
 COPY --from=dashboard-test /opt/app/cmd/dashboard/server.js ./cmd/dashboard/
 COPY --from=dashboard-test /opt/app/cmd/dashboard/db ./cmd/dashboard/db
 COPY --from=dashboard-test /opt/app/cmd/dashboard/public ./cmd/dashboard/public
 COPY --from=dashboard-test /opt/app/internal/events/events.generated.js ./internal/events/
-COPY --chmod=0555 build/entrypoint.sh /usr/local/bin/kube-startup-cpu-metrics
+COPY --chmod=0555 build/entrypoint.sh /usr/local/bin/kube-startup-cpu-dashboard
 COPY build/healthcheck.cjs ./healthcheck.cjs
 
 USER 65532:0
 EXPOSE 8080 8443
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["/usr/bin/node", "/opt/app/healthcheck.cjs"]
-ENTRYPOINT ["/usr/local/bin/kube-startup-cpu-metrics"]
+ENTRYPOINT ["/usr/local/bin/kube-startup-cpu-dashboard"]
 CMD ["dashboard"]

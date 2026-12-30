@@ -10,7 +10,7 @@ metadata:
   annotations:
     helm.sh/resource-policy: keep
     {{- if ne .Values.platform "openshift" }}
-    kube-startup-cpu-metrics/sqlite-id: {{ include "metrics.sqliteID" . | quote }}
+    kube-startup-cpu-dashboard/sqlite-id: {{ include "metrics.sqliteID" . | quote }}
     {{- end }}
 spec:
   accessModes: ["ReadWriteOnce"]

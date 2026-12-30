@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mohankrishna999/kube-startup-cpu-log-ingester/internal/events"
+	"github.com/krishnamanaiducloud/kube-startup-cpu-dashboard/internal/events"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"

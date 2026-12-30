@@ -1,4 +1,4 @@
-module github.com/mohankrishna999/kube-startup-cpu-log-ingester
+module github.com/krishnamanaiducloud/kube-startup-cpu-dashboard
 
 go 1.27.1
 

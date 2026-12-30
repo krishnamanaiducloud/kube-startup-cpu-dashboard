@@ -1,45 +1,126 @@
-# kube-startup-cpu-metrics
+# Kube Startup CPU Dashboard
 
-The dashboard stores searchable CPU boost history for each pod. Filter by
-namespace or search for a pod, container or workload.
-Each event records the change in CPU requests and limits when available.
-The dashboard also shows a timeline, summaries and JSON or CSV exports.
+Dashboard and persistent metrics history for Google kube-startup-cpu-boost events
 
-[Google's kube-startup-cpu-boost](https://github.com/google/kube-startup-cpu-boost)
-is an **external prerequisite**. It applies and reverts CPU boosts and exposes
-aggregate metrics. This project reads its controller logs and stores individual
-events. A boost can end on a timer or a pod condition. The time between events
-does not establish a change in startup latency.
+Search a pod's boost history by namespace, name, workload or container. Inspect CPU requests and limits before and after an increase or revert, follow the event timeline, and export JSON or CSV.
 
-## Components
+[Google's kube-startup-cpu-boost](https://github.com/google/kube-startup-cpu-boost) applies and reverts CPU boosts. This project preserves the individual events from its controller logs. A boost can end on a timer or a pod condition. Its duration alone cannot tell you whether the application started faster.
 
-One image runs two processes in separate Deployments. The `ingester` role reads
-controller logs, enriches events with Kubernetes metadata and sends JSON to
-`POST /api/boost-events`. The `dashboard` role stores and serves those events.
-The ingester retries transient failures from a bounded in-memory queue.
-Controller log rotation or an outage beyond the replay window can leave gaps.
+## How it works
 
-- [Event contract](internal/events/boost-event.schema.json) and generated bindings
-- [Helm chart and storage migration guidance](deploy/helm/kube-startup-cpu-metrics-helm/README.md)
-- [Kind sample workload](deploy/kind/)
+```mermaid
+flowchart LR
+  G["Google booster controller logs"] --> I["Go ingester"]
+  K["Kubernetes pod metadata"] --> I
+  I -->|POST /api/boost-events| D["Node.js dashboard"]
+  D --> S[("SQLite PVC or PostgreSQL")]
+  U["Browser"] -->|Private Service| D
+```
 
-## Local development
+One image provides two Deployments. The elected ingester follows structured controller logs and enriches each event with Kubernetes metadata. The dashboard stores events, serves the API and presents searchable history. The two components share a [JSON Schema](internal/events/boost-event.schema.json).
 
-The chart and image are local development artifacts. For an existing installation,
-back up the database and follow the chart's migration guidance before switching writers.
-SQLite uses a single writer on a retained claim. Multiple dashboard replicas
-require an external PostgreSQL database and a Secret containing `DATABASE_URL`.
+## Install
 
-Run these checks from the repository root with the Go toolchain and an Alpine-compatible
-Node.js environment for the native SQLite binding.
+Use a Kubernetes cluster with Helm 3 or 4, kubectl and a writable StorageClass for SQLite, or supply an external PostgreSQL database. The release image targets Linux amd64. Installation requires permissions for cluster-wide metadata reads, namespaced controller log access, Lease coordination, storage checks and the associated RBAC objects.
+
+Install the Google booster separately if it is absent. For a fresh compatible cluster, the experiment used version v0.21.8. Review the [upstream requirements](https://github.com/google/kube-startup-cpu-boost#installation) for in-place CPU resizing and admission before installing.
+
+```sh
+kubectl apply -f https://github.com/google/kube-startup-cpu-boost/releases/download/v0.21.8/manifests.yaml
+kubectl -n kube-startup-cpu-boost-system rollout status deployment/kube-startup-cpu-boost-controller-manager
+```
+
+For a new database, install the dashboard and ingester together.
+
+```sh
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.0 -n kube-startup-cpu-boost-system --wait
+```
+
+If a dashboard or retained volume already exists, follow the [storage migration guide](deploy/helm/kube-startup-cpu-dashboard/README.md#storage-and-migration) first. Install one release per application namespace. The default Service is private. Forward it and open [the dashboard](http://127.0.0.1:8080).
+
+```sh
+kubectl -n kube-startup-cpu-boost-system port-forward svc/boost-dashboard 8080:80
+```
+
+## Configuration
+
+| Value | Default | Purpose |
+| --- | --- | --- |
+| `controller.namespace` | Release namespace | Namespace of the Google controller |
+| `controller.labelSelector` | `control-plane=controller-manager` | Select controller pods |
+| `controller.container` | `manager` | Select the structured log stream |
+| `database.mode` | `sqlite` | SQLite uses one writer with Recreate. PostgreSQL permits rolling upgrades. |
+| `database.sqlite.size` | `10Gi` | Size of the retained ReadWriteOnce claim |
+| `database.sqlite.existingClaim` | Empty | Reuse a verified PVC outside Helm ownership |
+| `database.postgres.existingSecret` | Empty | Secret containing the external database URL under `DATABASE_URL` |
+| `database.postgres.replicas` | `3` | Dashboard replicas in PostgreSQL mode, minimum two |
+| `dashboard.retentionDays` | Automatic | 30 days on new managed SQLite storage. Deletion is disabled for existing claims and PostgreSQL by default. Set 0 to disable. |
+| `ingester.replicas` | `2` | A Lease selects the active reader |
+| `image.pullPolicy` | `IfNotPresent` | The Kind preload profile uses Never |
+| `platform` | `kubernetes` | OpenShift delegates UID and group selection to namespace policy |
+
+See [values.yaml](deploy/helm/kube-startup-cpu-dashboard/values.yaml) and [platform profiles](deploy/helm/kube-startup-cpu-dashboard/profiles/) for Rancher, Kind, Kubernetes, OpenShift and Istio. Use the OpenShift profile when the cluster assigns arbitrary UIDs. Validate admission, storage permissions and network access on your cluster. Protect browser and ingestion endpoints with authenticated access before exposing them.
+
+## Try an event in Kind
+
+On a fresh Kind cluster with the prerequisites and chart installed, run these commands from the repository root. The sample policy increases requests and limits by 50% until the pod is Ready.
+
+```sh
+kubectl apply -f deploy/kind/01-policy.yaml
+kubectl apply -f deploy/kind/02-workload.yaml
+kubectl -n startup-cpu-demo wait --for=condition=Ready pod/boost-sample --timeout=180s
+```
+
+Search for `boost-sample` in the dashboard. Expect an increase from 100m/200m to 150m/300m and a revert. This demo verifies event capture.
+
+## Controlled startup experiment
+
+On December 29, 2026, a separate in-cluster observer timed the pod creation request through the first completed HTTP 200 on a monotonic clock. The experiment used single-node Kind on WSL, preloaded images, a warm cache, matched probes, 256 MiB/512 MiB memory and randomized OFF/ON pairs. Google’s booster temporarily increased both the CPU request and limit by 50%. Main comparisons used 24 pairs per workload and Holm-adjusted two-sided paired randomization tests.
+
+| Workload | Base request / limit | Pairs | Median OFF | Median ON | Change | Paired p |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| JVM Spring Boot | 100m / 200m | 24 | 21.558 s | 13.192 s | −38.81% | 3.58e-7 adjusted |
+| Python FastAPI | 100m / 200m | 24 | 2.617 s | 1.829 s | −30.08% | 3.58e-7 adjusted |
+| JVM sensitivity, exploratory | 250m / 500m | 12 | 7.747 s | 5.193 s | −32.98% | 0.000488 unadjusted |
+
+**Go initialization remains unproven.** Across 24 pairs at 100m/200m, the end-to-end medians were 701.09 ms OFF and 601.80 ms ON. That gap spans about one 100 ms polling interval. The observer saw the pod IP earlier with boosting, and 46 of 48 first eligible requests succeeded. The observer could not see when those applications became ready before the first request.
+
+The dashboard captured all 182 expected events across the warm-ups and measured trials. Each of 91 ON pods produced an increase and a revert. OFF pods produced none. These results depend on the tested images, resource limits and host load. They do not predict a production speedup. The dashboard records boost history. Reproducing the latency measurement requires an independent HTTP observer.
+
+## Upgrade and uninstall
+
+Back up the database and verify a restore before upgrading. Preserve the namespace, backend, claim, retention policy and Secret. Use the same settings file as the current installation. For an installation using only defaults, omit the values file.
+
+```sh
+helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.0 -n kube-startup-cpu-boost-system --wait
+helm status history -n kube-startup-cpu-boost-system
+```
+
+To remove the two Deployments, run the following separately.
+
+```sh
+helm uninstall history -n kube-startup-cpu-boost-system
+```
+
+The managed PVC is retained. Reinstall with `--set database.sqlite.existingClaim=history-sqlite` to reuse it, preserving the original retention setting explicitly. Namespace or PVC deletion can destroy data. External PostgreSQL and the separately installed booster remain under your control.
+
+## Operational limits
+
+The ingester retries delivery from a bounded in-memory queue. Log rotation or an outage longer than the replay window can leave gaps. Missing controller fields can limit event correlation. SQLite supports a single writer and needs working filesystem locks. Use PostgreSQL for multiple dashboard replicas. Read [security and scan notes](SECURITY-SCAN-NOTES.md) before distribution.
+
+## Development
 
 ```sh
 node internal/events/generate.js --check
 go test -mod=readonly ./...
-# Offline chart checks need Helm and PyYAML.
 python3 deploy/tests/test_chart.py
 (cd cmd/dashboard && npm ci && npm run check)
 ```
 
-The PostgreSQL integration test migrates its target database. Set
-`TEST_DATABASE_URL` only for a disposable test database. Without it that test skips.
+Chart tests need PyYAML and Helm. The native SQLite binding needs a compatible Node.js build environment. Set `TEST_DATABASE_URL` only for a disposable PostgreSQL test database. Integration tests migrate that database and skip when the variable is absent.
+
+## License
+
+Copyright 2026 Mohankrishna Podile
+
+Kube Startup CPU Dashboard is licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE) for third-party attributions. Google's kube-startup-cpu-boost is a separate Google project distributed under [its own license](https://github.com/google/kube-startup-cpu-boost/blob/main/LICENSE).

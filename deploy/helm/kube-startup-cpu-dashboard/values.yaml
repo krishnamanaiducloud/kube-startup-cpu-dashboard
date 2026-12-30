@@ -6,8 +6,8 @@ controller:
 
 platform: kubernetes
 image:
-  repository: docker.io/mohankrishna999/kube-startup-cpu-metrics
-  tag: "" # Uses Chart.appVersion
+  repository: docker.io/mohankrishna999/kube-startup-cpu-dashboard
+  tag: "0.1.0"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 

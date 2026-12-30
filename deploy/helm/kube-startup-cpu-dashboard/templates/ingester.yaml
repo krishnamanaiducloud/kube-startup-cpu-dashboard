@@ -58,7 +58,7 @@ spec:
               {{- include "metrics.ingesterSelector" $ | nindent 14 }}
         {{- end }}
       containers:
-        - name: log-ingester
+        - name: ingester
           {{- include "metrics.image" . | nindent 10 }}
           args: ["ingester"]
           env:

@@ -1,7 +1,7 @@
 # Security scan notes
 
-Reviewed on 2026-12-29 for the local Linux amd64 build of
-`kube-startup-cpu-metrics`. These assessments apply to the artifacts and
+Reviewed on 2026-12-29 for the Linux amd64 release build of
+`kube-startup-cpu-dashboard`. These assessments apply to the artifacts and
 settings below. All findings remain visible in the scanner output. No
 ignore rules, severity overrides or allowlists were added.
 
@@ -50,46 +50,48 @@ Review any future match against the exact upstream commit.
 
 ## Trivy · KSV-0125 · Medium
 
-[KSV-0125](https://avd.aquasec.com/misconfig/kubernetes/general/avd-ksv-0125/)
-checks the registry domain. The two Deployments reference the same
-`docker.io/local/kube-startup-cpu-metrics` image in the isolated Kind test.
-The [Kind profile](deploy/helm/kube-startup-cpu-metrics-helm/profiles/kind.yaml)
-sets `imagePullPolicy: Never`. The test loads a local image archive directly
-into the node. Under [Kubernetes pull policy](https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy),
-an absent image fails startup. Neither Deployment can pull this tag from
-Docker Hub. A fresh install produced two warnings. On upgrade the
-`verify-existing-database` init container reused the same image and pull
-policy, producing a third warning. None indicated a remote download in
-this test.
+On 2026-12-29 Mohankrishna Podile approved the public Docker Hub repository
+`docker.io/mohankrishna999/kube-startup-cpu-dashboard` for release 0.1.0.
+This decision covers the dashboard and ingester using that release image with
+the default IfNotPresent pull policy. Trivy reports KSV-0125 for both
+Deployments because the registry is outside its built-in trust list.
+The warning remains visible and unsuppressed. The release check compares
+the anonymous pull digest with the pushed digest and verifies the image
+running in a fresh Kind installation.
 
-This assessment ends at the local Kind boundary. The default chart also
-references Docker Hub, and other profiles can pull images. Check the actual
-deployment's registry trust policy and verify the intended artifact before
-distribution. A local tag alone provides no provenance guarantee.
+The earlier Kind preload used the Never pull policy. That test did not
+verify public pulls. Review new versions, alternate repositories and optional
+third-party sidecars independently against the target cluster's policy.
 
-## Trivy · GPL and LGPL license classifications
+## Release image license inventory
 
-Trivy's [license scanner](https://trivy.dev/docs/latest/scanner/license/)
-assigns High to its Restricted category. The image report has 16 such
-rows across 13 Alpine packages.
+Syft identified 577 components in the Linux amd64 release image. The following 13 Alpine packages account for the GPL and LGPL entries. The SBOM reports package-level expressions, which can cover several files with different terms. License severity describes a distribution review obligation, independent of vulnerability severity.
 
-| Reported license | Rows | Examples |
-| --- | ---: | --- |
-| GPL-2.0-only | 8 | busybox, apk-tools, scanelf |
-| GPL-2.0-or-later | 5 | libgcc, musl-utils, zstd-libs |
-| LGPL-2.1-or-later | 3 | libatomic, libgcc, libstdc++ |
+| Package | Version | SBOM license | Where used and what distribution requires |
+| --- | --- | --- | --- |
+| alpine-baselayout | 3.8.0-r0 | GPL-2.0-only | OS directory setup and scripts. Preserve notices and provide corresponding source. |
+| alpine-baselayout-data | 3.8.0-r0 | GPL-2.0-only | OS configuration data. Preserve notices and provide the matching source package. |
+| apk-tools | 3.0.15-r0 | GPL-2.0-only | OS package manager. Supply the matching source, patches and build instructions. |
+| busybox | 1.38.0-r13 | GPL-2.0-only | OS utilities and the shell that starts the selected component. Supply source and the Alpine build configuration. |
+| busybox-binsh | 1.38.0-r13 | GPL-2.0-only | OS shell provider. Include the corresponding BusyBox source and configuration. |
+| libapk | 3.0.15-r0 | GPL-2.0-only | Shared library for apk-tools, outside the application linkage. Supply matching apk-tools source. |
+| libatomic | 15.2.0-r9 | GPL-2.0-or-later AND LGPL-2.1-or-later | GCC runtime installed in the OS. Absent from the inspected Node process. Retain the applicable GCC terms and matching runtime source. |
+| libgcc | 15.2.0-r9 | GPL-2.0-or-later AND LGPL-2.1-or-later | Shared GCC runtime loaded by Node and its native addon. Preserve notices, source and applicable GCC runtime exception terms. |
+| libstdc++ | 15.2.0-r9 | GPL-2.0-or-later AND LGPL-2.1-or-later | Shared C++ runtime loaded by Node and its native addon. Preserve source, notices and runtime exception terms. Keep shared libraries replaceable. |
+| musl-utils | 1.2.6-r7 | MIT AND BSD-2-Clause AND GPL-2.0-or-later | Separate OS utilities. Retain attribution and provide source for covered files. The package expression does not describe every musl file. |
+| scanelf | 1.3.11-r0 | GPL-2.0-only | Standalone ELF inspection utility. Provide matching source and build files. |
+| ssl_client | 1.38.0-r13 | GPL-2.0-only | BusyBox TLS utility. Include corresponding BusyBox source and configuration. |
+| zstd-libs | 1.6.0-r1 | BSD-3-Clause OR GPL-2.0-or-later | Shared compression library loaded by Node. The BSD option requires retaining the copyright, terms and disclaimer. |
 
-These entries identify licenses on shipped dependencies. They do not
-establish an exploitable vulnerability or prove a licensing violation.
-Keep them in the inventory. Before distributing the image, review the
-packages' complete license expressions, exceptions, notices and applicable
-source obligations. This local scan makes no distribution clearance claim.
+The ingester builds with CGO disabled. The SBOM shows no GPL or LGPL Go module or npm package. The native SQLite addon loads SQLite, libgcc and libstdc++ as shared libraries. The runtime check loaded the addon inside Node and inspected its shared objects. Loading the addon outside Node cannot resolve Node's own N-API symbols. The [GCC runtime exception](https://www.gnu.org/licenses/gcc-exception-3.1.en.html) permits qualifying independent code to use covered runtimes. Verify the exception for the actual runtime files and compilation process.
+
+The dashboard's Apache license applies to project code. Dependencies retain their own terms. Distributors must preserve notices and provide the required corresponding source for covered OS binaries, including Alpine patches, configurations and build scripts. See [GPLv2 section 3](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html#section3), [Alpine packaging recipes](https://gitlab.alpinelinux.org/alpine/aports/-/tree/3.25-stable/main) and [Alpine source archives](https://distfiles.alpinelinux.org/distfiles/). An inventory or upstream link alone does not fulfill every source-distribution obligation.
 
 ## UID and GID checks · KSV-0020 and KSV-0021 · Low
 
 New Kubernetes, Rancher and Kind workloads use UID and GID 65532. New
 managed SQLite claims record the owner in the
-`kube-startup-cpu-metrics/sqlite-id` annotation. Keep the annotation when
+`kube-startup-cpu-dashboard/sqlite-id` annotation. Keep the annotation when
 restoring a volume. Helm reads it from the cluster during reuse or upgrade.
 An unmarked claim retains the legacy ID 1001. An offline render cannot
 inspect an existing volume. Verify the actual owner before reusing a claim.

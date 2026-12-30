@@ -1,7 +1,7 @@
 {
-  "name": "startup-cpu-boost-dashboard",
-  "version": "1.0.4",
-  "description": "Custom dashboard for kube-startup-cpu-boost events",
+  "name": "kube-startup-cpu-dashboard",
+  "version": "0.1.0",
+  "description": "Dashboard and persistent metrics history for Google kube-startup-cpu-boost events",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -20,11 +20,13 @@
   },
   "overrides": {
     "semver": "7.8.6",
-    "tar": "8.0.2",
+    "tar": "8.2.3",
     "undici": "8.14.1",
     "qs": "6.16.2"
   },
   "allowScripts": {
     "sqlite3@6.0.1": true
-  }
+  },
+  "license": "Apache-2.0",
+  "private": true
 }

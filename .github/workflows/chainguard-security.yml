@@ -25,12 +25,12 @@ jobs:
           exit-code: '1'
           format: table
       - name: Build production image
-        run: docker build --pull --tag "local/kube-startup-cpu-metrics:${GITHUB_SHA}" .
+        run: docker build --pull --tag "docker.io/mohankrishna999/kube-startup-cpu-dashboard:${GITHUB_SHA}" .
       - name: Require zero known vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           version: v0.76.2
-          image-ref: local/kube-startup-cpu-metrics:${{ github.sha }}
+          image-ref: docker.io/mohankrishna999/kube-startup-cpu-dashboard:${{ github.sha }}
           scan-type: image
           scanners: vuln
           vuln-type: os,library

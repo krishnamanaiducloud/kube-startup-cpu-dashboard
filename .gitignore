@@ -29,3 +29,19 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# Local evidence, credentials and databases
+.codex-artifacts/
+evidence/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pem
+*.key
+*.p12
+*.kubeconfig
+kubeconfig
+secrets/
+secrets.yaml
+*.secret.yaml

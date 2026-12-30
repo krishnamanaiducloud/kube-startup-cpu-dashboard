@@ -11,7 +11,7 @@ import unittest
 import yaml
 
 
-CHART = Path(__file__).resolve().parents[1] / "helm" / "kube-startup-cpu-metrics-helm"
+CHART = Path(__file__).resolve().parents[1] / "helm" / "kube-startup-cpu-dashboard"
 NAMESPACE = "measurement"
 RELEASE = "history"
 POSTGRES = ("--set", "database.mode=postgres,database.postgres.existingSecret=external-db")
@@ -99,7 +99,7 @@ class ChartTests(unittest.TestCase):
         self.assertEqual(app["strategy"], {"type": "Recreate"})
         claim, = resources(objects, "PersistentVolumeClaim").values()
         self.assertEqual(claim["metadata"]["annotations"]["helm.sh/resource-policy"], "keep")
-        self.assertEqual(claim["metadata"]["annotations"]["kube-startup-cpu-metrics/sqlite-id"], "65532")
+        self.assertEqual(claim["metadata"]["annotations"]["kube-startup-cpu-dashboard/sqlite-id"], "65532")
         self.assertEqual(pod(app)["securityContext"]["fsGroup"], 65532)
         self.assertEqual(claim["spec"]["accessModes"], ["ReadWriteOnce"])
         self.assertEqual(environment(app)["RETENTION_DAYS"], "30")
@@ -130,7 +130,7 @@ class ChartTests(unittest.TestCase):
         for args in [(), POSTGRES, ("--set", "database.sqlite.existingClaim=retained")]:
             objects = render(*args, profile="openshift")
             for claim in resources(objects, "PersistentVolumeClaim").values():
-                self.assertNotIn("kube-startup-cpu-metrics/sqlite-id", claim["metadata"]["annotations"])
+                self.assertNotIn("kube-startup-cpu-dashboard/sqlite-id", claim["metadata"]["annotations"])
             for app in workloads(objects).values():
                 spec = pod(app)
                 for item in [spec, *spec["containers"], *spec.get("initContainers", [])]:
@@ -240,7 +240,7 @@ class StorageChecks(unittest.TestCase):
     def test_protect_database_selection_and_retention_on_upgrade(self):
         old = resources(render("--set", "dashboard.retentionDays=0"), "Deployment")[RELEASE + "-dashboard"]
         self.pvc["metadata"]["name"] = RELEASE + "-sqlite"
-        self.pvc["metadata"]["annotations"] = {"kube-startup-cpu-metrics/sqlite-id": "65532"}
+        self.pvc["metadata"]["annotations"] = {"kube-startup-cpu-dashboard/sqlite-id": "65532"}
         self.check("--is-upgrade", deployed=old, claims=[self.pvc], error="retentionDays")
         self.check("--is-upgrade", *POSTGRES, deployed=old, error="Cannot change")
         self.check("--is-upgrade", "--set", "dashboard.retentionDays=0", deployed=old,
@@ -256,11 +256,20 @@ class StorageChecks(unittest.TestCase):
         for key in ("runAsUser", "runAsGroup", "fsGroup"):
             pod(old["spec"])["securityContext"][key] = 1001
         self.check("--is-upgrade", **args)
-        key = "kube-startup-cpu-metrics/sqlite-id"
+        key = "kube-startup-cpu-dashboard/sqlite-id"
         self.pvc["metadata"]["annotations"] = {key: "1001"}
         self.check("--is-upgrade", **args)
         self.pvc["metadata"]["annotations"][key] = "0"
         self.check("--is-upgrade", **args, error="Unexpected SQLite PVC identity")
+
+    def test_pre_rename_storage_annotations(self):
+        old = resources(render(), "Deployment")[RELEASE + "-dashboard"]
+        annotations = old["metadata"]["annotations"]
+        annotations["kube-startup-cpu-metrics/storage"] = annotations.pop("kube-startup-cpu-dashboard/storage")
+        self.pvc["metadata"].update(name=RELEASE + "-sqlite", annotations={"kube-startup-cpu-metrics/sqlite-id": "65532"})
+        self.check("--is-upgrade", deployed=old, claims=[self.pvc])
+        self.pvc["metadata"]["annotations"]["kube-startup-cpu-dashboard/sqlite-id"] = "1001"
+        self.check("--is-upgrade", deployed=old, claims=[self.pvc], error="Conflicting database annotations")
 
     def test_preserve_legacy_postgres_secret(self):
         old = resources(render(*POSTGRES), "Deployment")[RELEASE + "-dashboard"]
