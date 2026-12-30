@@ -25,7 +25,7 @@ networkPolicy:
 
 image:
   repository: docker.io/mohankrishna999/kube-startup-cpu-dashboard
-  tag: "0.1.1"
+  tag: "0.1.2"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 

@@ -167,7 +167,7 @@ FROM scratch AS runtime
 ARG REVISION
 LABEL org.opencontainers.image.title="Kube Startup CPU Dashboard" \
       org.opencontainers.image.revision="$REVISION" \
-      org.opencontainers.image.version="0.1.1" \
+      org.opencontainers.image.version="0.1.2" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard"
 COPY LICENSE NOTICE /usr/share/licenses/kube-startup-cpu-dashboard/

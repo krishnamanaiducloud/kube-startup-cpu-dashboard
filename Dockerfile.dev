@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.12
 # Development only. Build the matching production image first.
-ARG PRODUCTION_IMAGE=docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1
+ARG PRODUCTION_IMAGE=docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS debug-tools
 RUN apk add --no-cache build-base busybox=1.38.0-r13 ssl_client=1.38.0-r13
 ADD --checksum=sha256:1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8 https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz /tmp/sqlite.tgz
@@ -18,7 +18,7 @@ RUN cc -Os -D_GNU_SOURCE -DSQLITE_ENABLE_SESSION -DSQLITE_ENABLE_FTS5 \
 FROM production AS development
 ARG REVISION
 LABEL org.opencontainers.image.title="Kube Startup CPU Dashboard (development only)" \
-      org.opencontainers.image.version="0.1.1" \
+      org.opencontainers.image.version="0.1.2" \
       org.opencontainers.image.revision="$REVISION" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard"

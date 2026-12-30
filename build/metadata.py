@@ -1,9 +1,21 @@
 """Record upstream version, applied patch IDs, supplier and library SHA for the local APK."""
 import hashlib
+import re
 import platform
 import uuid
 import json
 from pathlib import Path
+
+
+def patch_revision(path):
+    """Read the Git revision from a patch pinned by Dockerfile ADD --checksum."""
+    with path.open("rb") as patch:
+        header = patch.readline(256)
+    match = re.fullmatch(rb"From ([0-9a-f]{40}) Mon Sep 17 00:00:00 2001\r?\n", header)
+    if not match:
+        raise ValueError(f"Invalid Git patch header in {path.name}")
+    return match.group(1).decode("ascii")
+
 
 root = Path("/pkg")
 version = "3.55.0_p2-r0"
@@ -22,7 +34,7 @@ patches = {
     "follow fts5 content rowid check": "f9cbbafe7690782bd10369169e0576fbdc771180",
     "follow result value no pointer": "64d79a5962b8ab0dbc77526a41efdc3002c740b6",
     "follow fts5 aux cursor eof recheck": "ba0c2b9d4a8f3a74f72b5b6ba05bfc3b711740ed",
-    "token eof": "16f67c7617d001c700c2d21720dd835aeca9239c",
+    "token eof": patch_revision(Path(__file__).with_name("token-eof.patch")),
     "index colset": "a15b130777d681d6c5c4667282cc16cc1190ae36",
     "merge 64": "152da2a6123ffc311ffdf24a843fe0f3360a43c0",
     "index overread": "9191c5ff8636ffec6551f95038c2975f102153c0",

@@ -2,14 +2,14 @@
 
 Search persistent per-pod CPU boost history, inspect request and limit changes, and export individual increase and revert events. [Google's kube-startup-cpu-boost](https://github.com/google/kube-startup-cpu-boost) performs the boost. This chart installs the Go ingester and Node.js dashboard. It does not install or grant permissions to Google's controller. Event duration alone does not measure startup speed.
 
-**Release 0.1.1** uses chart, application and image version `0.1.1`. The image targets Linux amd64. Use an OCI-capable Helm client. The chart was tested with Helm 3.22.2 and 4.3.3. The commands below use a POSIX shell. Choose **one** install path. Existing users should go to [upgrade and uninstall](#upgrade-and-uninstall) first.
+**Release 0.1.2** uses chart, application and image version `0.1.2`. The image targets Linux amd64. Use an OCI-capable Helm client. The chart was tested with Helm 3.22.2 and 4.3.3. The commands below use a POSIX shell. Choose **one** install path. Existing users should go to [upgrade and uninstall](#upgrade-and-uninstall) first.
 
 ## Quick install
 
 If the Google controller is already running in `kube-startup-cpu-boost-system` and a default storage class is available, install into a separate application namespace.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --create-namespace --set controller.namespace=kube-startup-cpu-boost-system \
   --set networkPolicy.enabled=true --wait --timeout 5m
 kubectl -n cpu-history port-forward svc/boost-dashboard 8080:80
@@ -23,15 +23,15 @@ Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Leave the forwarding comman
 
 | Linux amd64 image | Use |
 | --- | --- |
-| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1` | Chart default. Shell-free runtime containing Node.js, native SQLite, CA certificates, time zone and ICU data, shared libraries, the Go ingester and launcher. |
-| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev` | **Development only. Never deploy this image in production.** Adds BusyBox including sh, ps and wget, plus a SQLite CLI linked to the application's patched library. |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2` | Chart default. Shell-free runtime containing Node.js, native SQLite, CA certificates, time zone and ICU data, shared libraries, the Go ingester and launcher. |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev` | **Development only. Never deploy this image in production.** Adds BusyBox including sh, ps and wget, plus a SQLite CLI linked to the application's patched library. |
 
-Both select `dashboard` by default or accept `ingester` as the only argument. Both carry application version 0.1.1. Production has no shell, package manager, compiler or Node build toolchain. The database needs a writable volume at `/data`. The temporary directory and HOME are `/tmp`. No passwd entry is required. Run these commands to pull the images and inspect the development tools.
+Both select `dashboard` by default or accept `ingester` as the only argument. Both carry application version 0.1.2. Production has no shell, package manager, compiler or Node build toolchain. The database needs a writable volume at `/data`. The temporary directory and HOME are `/tmp`. No passwd entry is required. Run these commands to pull the images and inspect the development tools.
 
 ```sh
-docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1
-docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev
-docker run --rm --entrypoint /bin/sh docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev -c 'ps && sqlite3 --version'
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev
+docker run --rm --entrypoint /bin/sh docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev -c 'ps && sqlite3 --version'
 ```
 
 ## Check the cluster first
@@ -69,7 +69,7 @@ Verify the controller emits structured JSON logs. Adjust `controller.namespace`,
 The quick install uses one SQLite writer and two ingesters with leader election. To choose a storage class, replace `my-rwo-class` with the class on your cluster.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --create-namespace --set platform=kubernetes \
   --set controller.namespace=kube-startup-cpu-boost-system --set database.sqlite.storageClass=my-rwo-class \
   --set networkPolicy.enabled=true --wait --timeout 5m
@@ -86,10 +86,10 @@ kind create cluster --name cpu-history-lab --kubeconfig "$KUBECONFIG" \
 kubectl get nodes
 ```
 
-Install Google's controller using [the prerequisite commands](#check-the-cluster-first), then run the following. This path pulls the public image. For an offline node, use `kind load docker-image docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1 --name cpu-history-lab` after pulling it into Docker, and add `--set image.pullPolicy=Never` to Helm. The bundled `profiles/kind.yaml` is specifically for preloaded images.
+Install Google's controller using [the prerequisite commands](#check-the-cluster-first), then run the following. This path pulls the public image. For an offline node, use `kind load docker-image docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2 --name cpu-history-lab` after pulling it into Docker, and add `--set image.pullPolicy=Never` to Helm. The bundled `profiles/kind.yaml` is specifically for preloaded images.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --create-namespace --set platform=kind --set ingester.replicas=1 \
   --set controller.namespace=kube-startup-cpu-boost-system --set networkPolicy.enabled=true --wait --timeout 5m
 ```
@@ -101,7 +101,7 @@ In Rancher, select the **downstream** cluster, download its kubeconfig and choos
 ```sh
 kubectl config current-context
 kubectl get namespace cpu-history
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --set platform=rancher --set controller.namespace=kube-startup-cpu-boost-system \
   --set networkPolicy.enabled=true --wait --timeout 5m
 ```
@@ -116,7 +116,7 @@ Use an approved project. If necessary, ask an administrator to create it or run 
 oc whoami
 oc get project cpu-history
 oc get storageclass
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --set platform=openshift --set controller.namespace=kube-startup-cpu-boost-system \
   --set networkPolicy.enabled=true --wait --timeout 5m
 oc -n cpu-history get pods -o custom-columns='POD:.metadata.name,SCC:.metadata.annotations.openshift\.io/scc,UID:.spec.securityContext.runAsUser,READY:.status.containerStatuses[*].ready'
@@ -140,7 +140,7 @@ Private port-forwarding needs no Route or OAuth credentials. For browser access,
 
 ```sh
 oc -n cpu-history create secret generic boost-dashboard-oauth --from-env-file=/secure/boost-dashboard.env
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --set platform=openshift --set controller.namespace=kube-startup-cpu-boost-system \
   --set networkPolicy.enabled=true --set route.enabled=true --set route.host=dashboard.apps.example.com \
   --set route.existingSecret=boost-dashboard-oauth --wait --timeout 5m
@@ -215,7 +215,7 @@ networkPolicy:
 ```
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history -f access.yaml --wait --timeout 5m
 ```
 
@@ -226,7 +226,7 @@ This creates Roles and RoleBindings in the listed namespaces instead of cluster-
 For a namespace installer that cannot grant permissions, use the following **instead** of the preceding command on a fresh install. The administrator reviews the generated bindings and applies them once. The release name, namespace and values must match both commands. Use `rbac.scope: cluster` without a workload list if cluster-wide enrichment is intended. Keep `rbac.create` true when rendering the administrator's file.
 
 ```sh
-helm template history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm template history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history -f access.yaml --show-only templates/rbac.yaml > history-rbac.yaml
 kubectl apply -f history-rbac.yaml
 ```
@@ -234,7 +234,7 @@ kubectl apply -f history-rbac.yaml
 The installer then deploys the service accounts and workloads.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history -f access.yaml --set rbac.create=false --wait --timeout 5m
 ```
 
@@ -300,7 +300,7 @@ kubectl -n cpu-history logs -l app.kubernetes.io/component=ingester --tail=40 --
 kubectl -n cpu-history port-forward svc/boost-dashboard 8080:80
 ```
 
-On a disposable lab cluster, create a sample policy and pod from the pinned 0.1.0 demo manifests, unchanged in 0.1.1. For scoped RBAC, create `startup-cpu-demo` before installation and include it in `workloadNamespaces`. Run the following in a second terminal after port-forwarding.
+On a disposable lab cluster, create a sample policy and pod from the pinned 0.1.0 demo manifests, unchanged in 0.1.2. For scoped RBAC, create `startup-cpu-demo` before installation and include it in `workloadNamespaces`. Run the following in a second terminal after port-forwarding.
 
 ```sh
 kubectl apply -f https://raw.githubusercontent.com/krishnamanaiducloud/kube-startup-cpu-dashboard/70ded8fd53ec415af3c608b5297921b84888047a/deploy/kind/01-policy.yaml
@@ -347,7 +347,7 @@ Provision an external database and a user that can create and migrate the dashbo
 
 ```sh
 kubectl -n cpu-history create secret generic history-postgres --from-file=DATABASE_URL=/secure/database-url
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --set controller.namespace=kube-startup-cpu-boost-system \
   --set database.mode=postgres --set database.postgres.existingSecret=history-postgres \
   --set database.postgres.replicas=3 --set networkPolicy.enabled=true --wait --timeout 5m
@@ -360,7 +360,7 @@ Add the appropriate platform flag and network rules from your chosen installatio
 Use an existing HTTPS Gateway with sidecar injection, working mTLS, and a RequestAuthentication policy validating the browser JWT at the dashboard. Confirm that the gateway forwards that JWT. Replace the hostname, gateway and ingress namespace with your own. Set `istio.trustDomain` if the mesh uses a different trust domain.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --set controller.namespace=kube-startup-cpu-boost-system \
   --set networkPolicy.enabled=true --set istio.enabled=true \
   --set 'istio.hosts[0]=dashboard.example.com' --set 'istio.gateways[0]=istio-system/public-gateway' \
@@ -371,12 +371,12 @@ The chart adds a VirtualService and AuthorizationPolicy for authenticated reads 
 
 ## Upgrade and uninstall
 
-Save your original nonsecret overrides securely and review them before upgrading. Back up and verify storage first. Use the same namespace, platform, storage and retention settings. Remove any stale image tag override so the image follows chart 0.1.1. If you used 0.1.0 in the booster namespace, use that namespace again. The new dashboard service account must have access to any necessary image pull Secrets and admission policies. Avoid `--reuse-values` across chart schema changes. The example assumes `cpu-history`.
+Save your original nonsecret overrides securely and review them before upgrading. Back up and verify storage first. Use the same namespace, platform, storage and retention settings. Remove any stale image tag override so the image follows chart 0.1.2. If you used 0.1.0 in the booster namespace, use that namespace again. The new dashboard service account must have access to any necessary image pull Secrets and admission policies. Avoid `--reuse-values` across chart schema changes. The example assumes `cpu-history`.
 
 ```sh
 helm get values history -n cpu-history -o yaml > history-values.yaml
 # Review history-values.yaml and use {} if there were no overrides.
-helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 \
+helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 \
   -n cpu-history --reset-values -f history-values.yaml --wait --timeout 5m
 kubectl -n cpu-history get deployments,pvc
 ```
@@ -400,7 +400,7 @@ Confirm that historical event IDs and totals survived the upgrade. To uninstall 
 
 The arbitrary-UID test uses UID 1000123456, group 0, no fsGroup, a read-only root filesystem and no added capabilities. This reproduces process and filesystem constraints on Kind. Only an OpenShift cluster can verify actual SCC assignment.
 
-On Kind, the upgrade from 0.1.0 to 0.1.1 retained the SQLite claim and two earlier events. Under Restricted Pod Security, with namespace-scoped workload reads and ingress and egress policies enabled, a new demo pod produced one increase and one revert. An unrelated pod could reach neither the dashboard Service nor its pod IP. Kubernetes, Rancher, OpenShift, Route and Istio templates are checked with Helm. Platform-specific admission, storage, networking, OIDC and mesh configuration must be verified on the target cluster. A chart cannot override an administrator's security policy.
+On Kind, the upgrade from 0.1.0 to 0.1.2 retained the SQLite claim and two earlier events. Under Restricted Pod Security, with namespace-scoped workload reads and ingress and egress policies enabled, a new demo pod produced one increase and one revert. An unrelated pod could reach neither the dashboard Service nor its pod IP. Kubernetes, Rancher, OpenShift, Route and Istio templates are checked with Helm. Platform-specific admission, storage, networking, OIDC and mesh configuration must be verified on the target cluster. A chart cannot override an administrator's security policy.
 
 ## Controlled startup experiment
 

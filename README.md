@@ -35,7 +35,7 @@ kubectl -n kube-startup-cpu-boost-system rollout status deployment/kube-startup-
 For a new database, install the dashboard and ingester together.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 -n cpu-history --create-namespace --set controller.namespace=kube-startup-cpu-boost-system --set networkPolicy.enabled=true --wait
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 -n cpu-history --create-namespace --set controller.namespace=kube-startup-cpu-boost-system --set networkPolicy.enabled=true --wait
 ```
 
 If a dashboard or retained volume already exists, follow the [storage migration guide](deploy/helm/kube-startup-cpu-dashboard/README.md#storage-and-migration) first. Install one release per application namespace. The default Service is private. Forward it and open [the dashboard](http://127.0.0.1:8080).
@@ -50,15 +50,15 @@ kubectl -n cpu-history port-forward svc/boost-dashboard 8080:80
 
 | Linux amd64 image | Use |
 | --- | --- |
-| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1` | Chart default. Shell-free runtime containing Node.js, native SQLite, CA certificates, time zone and ICU data, shared libraries, the Go ingester and launcher. |
-| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev` | **Development only. Never deploy this image in production.** Adds BusyBox including sh, ps and wget, plus a SQLite CLI linked to the application's patched library. |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2` | Chart default. Shell-free runtime containing Node.js, native SQLite, CA certificates, time zone and ICU data, shared libraries, the Go ingester and launcher. |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev` | **Development only. Never deploy this image in production.** Adds BusyBox including sh, ps and wget, plus a SQLite CLI linked to the application's patched library. |
 
-Both select `dashboard` by default or accept `ingester` as the only argument. Both carry application version 0.1.1. Production has no shell, package manager, compiler or Node build toolchain. The database needs a writable volume at `/data`. The temporary directory and HOME are `/tmp`. No passwd entry is required. Run these commands to pull the images and inspect the development tools.
+Both select `dashboard` by default or accept `ingester` as the only argument. Both carry application version 0.1.2. Production has no shell, package manager, compiler or Node build toolchain. The database needs a writable volume at `/data`. The temporary directory and HOME are `/tmp`. No passwd entry is required. Run these commands to pull the images and inspect the development tools.
 
 ```sh
-docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1
-docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev
-docker run --rm --entrypoint /bin/sh docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev -c 'ps && sqlite3 --version'
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev
+docker run --rm --entrypoint /bin/sh docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev -c 'ps && sqlite3 --version'
 ```
 
 ## Configuration
@@ -116,7 +116,7 @@ The dashboard captured all 182 expected events across the warm-ups and measured 
 Back up the database and verify a restore before upgrading. Preserve the namespace, backend, claim, retention policy and Secret. Follow the [upgrade instructions](deploy/helm/kube-startup-cpu-dashboard/README.md#upgrade-and-uninstall) to prepare history-values.yaml. Replace cpu-history with your existing namespace in all commands. Older releases may be in kube-startup-cpu-boost-system.
 
 ```sh
-helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 -n cpu-history --reset-values -f history-values.yaml --wait
+helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 -n cpu-history --reset-values -f history-values.yaml --wait
 helm status history -n cpu-history
 ```
 
@@ -139,8 +139,8 @@ Build the production image first. The development build inherits that local imag
 ```sh
 REVISION=$(git rev-parse HEAD)
 IMAGE=mohankrishna999/kube-startup-cpu-dashboard
-docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -t "$IMAGE:0.1.1" .
-docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -f Dockerfile.dev -t "$IMAGE:0.1.1-dev" .
+docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -t "$IMAGE:0.1.2" .
+docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -f Dockerfile.dev -t "$IMAGE:0.1.2-dev" .
 ```
 
 

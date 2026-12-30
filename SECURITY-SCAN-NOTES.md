@@ -39,13 +39,20 @@ and advisory if either changes.
 
 ## Gitleaks · generic-api-key
 
-The working-tree scan matched the `token eof` entry in the `patches`
-dictionary in [build/metadata.py](build/metadata.py). Its value is the
-[public SQLite commit that fixes handling of an FTS5 iterator at EOF](https://github.com/sqlite/sqlite/commit/16f67c7617d001c700c2d21720dd835aeca9239c).
-The [Dockerfile](Dockerfile) downloads that commit as `token-eof.patch`
-and verifies the patch against a separate SHA-256 checksum. The metadata
-generator uses the commit ID to build a public source URL in the SBOM.
-This identifier grants no access and requires no credential rotation.
+The December 30, 2026 scan of the 0.1.2 candidate reported
+`build/metadata.py:generic-api-key:25`. This directory scan had no commit
+field. The file matched the source at `d45f8f07894ce00e69190d632543da9cdc17c4db`.
+The redacted context was `"token eof": "[REDACTED]"`.
+
+The value matched the previously documented public patch ID, the Dockerfile
+patch URL and the December 18 entry in the [official Git mirror's FTS5 history](https://github.com/sqlite/sqlite/commits/master/ext/fts5/).
+[SQLite check-in e1ac535629250e9a](https://sqlite.org/src/info/e1ac535629250e9a)
+fixes the FTS5 iterator at EOF. This public identifier confers no access.
+
+The SBOM generator now reads the revision from the Git format-patch header
+of the same SHA-256-pinned patch. Invalid headers fail the build. The
+Dockerfile patch checksum, patched-source hash and library verification
+remain unchanged. No scanner rule, exclusion or allowlist was added.
 Review any future match against the exact upstream commit.
 
 ## Trivy · KSV-0125 · Medium
