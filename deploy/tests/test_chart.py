@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -91,6 +92,134 @@ class ChartTests(unittest.TestCase):
                     self.assertEqual(service["type"], "ClusterIP")
                     self.assertEqual(service["ports"][0]["port"], 80)
                     self.assertEqual(service["selector"], apps["dashboard"]["selector"]["matchLabels"])
+
+    def test_release_image_and_artifact_hub_metadata(self):
+        metadata = yaml.safe_load((CHART / "Chart.yaml").read_text())
+        values = yaml.safe_load((CHART / "values.yaml").read_text())
+        version = metadata["version"]
+        self.assertEqual(metadata["appVersion"], version)
+        self.assertEqual(values["image"]["tag"], version)
+        root = CHART.parents[2]
+        self.assertIn(f'org.opencontainers.image.version="{version}"', (root / "Dockerfile").read_text())
+        for filename in ("package.json", "package-lock.json"):
+            package = json.loads((root / "cmd/dashboard" / filename).read_text())
+            self.assertEqual(package["version"], version)
+            if "packages" in package:
+                self.assertEqual(package["packages"][""]["version"], version)
+        ref = values["image"]["repository"] + ":" + version
+        self.assertEqual(yaml.safe_load(metadata["annotations"]["artifacthub.io/images"])[0]["image"], ref)
+        for app in workloads(render()).values():
+            self.assertEqual(pod(app)["containers"][0]["image"], ref)
+        devfile = (root / "Dockerfile.dev").read_text()
+        self.assertIn(f'org.opencontainers.image.version="{version}"', devfile)
+        self.assertIn(f"ARG PRODUCTION_IMAGE={ref}\n", devfile)
+        for guide in (CHART / "README.md", root / "README.md"):
+            text = guide.read_text()
+            commands = re.findall(r"^helm (?:install|upgrade|template) .*oci://.*$", text, re.M)
+            self.assertTrue(commands, guide)
+            for command in commands:
+                self.assertEqual(re.findall(r"--version[ =]([^ ]+)", command), [version], command)
+            self.assertIn(f"docker pull {ref}\n", text)
+            self.assertIn(f"docker pull {ref}-dev\n", text)
+
+    def test_minimum_runtime_permissions(self):
+        docs = render("--set", "controller.namespace=booster")
+        accounts = resources(docs, "ServiceAccount")
+        self.assertEqual(set(accounts), {"history-ingester", "history-dashboard"})
+        for component, app in workloads(docs).items():
+            sa = pod(app)["serviceAccountName"]
+            self.assertEqual(sa, "history-" + component)
+            self.assertFalse(accounts[sa]["automountServiceAccountToken"])
+            self.assertEqual(pod(app)["automountServiceAccountToken"], component == "ingester")
+        for obj in docs:
+            if obj["kind"].endswith("Binding"):
+                self.assertEqual(obj["subjects"], [{"kind": "ServiceAccount", "name": "history-ingester",
+                                                  "namespace": NAMESPACE}])
+        def permissions(role):
+            return {(tuple(r["apiGroups"]), tuple(r["resources"]), tuple(r["verbs"]),
+                     tuple(r.get("resourceNames", []))) for r in role["rules"]}
+        roles = {r["metadata"]["namespace"]: r for r in resources(docs, "Role").values()}
+        self.assertEqual(permissions(roles[NAMESPACE]), {
+            (("coordination.k8s.io",), ("leases",), ("get", "update"), ("log-ingester",)),
+            (("coordination.k8s.io",), ("leases",), ("create",), ())})
+        self.assertEqual(permissions(roles["booster"]), {
+            (("",), ("pods",), ("list",), ()), (("",), ("pods/log",), ("get",), ())})
+        reader, = resources(docs, "ClusterRole").values()
+        self.assertEqual(permissions(reader), {
+            (("",), ("pods",), ("get", "list"), ()), (("apps",), ("replicasets",), ("get",), ()),
+            (("batch",), ("jobs",), ("get",), ())})
+
+    def test_workload_namespace_scope_is_explicit(self):
+        args = ("--set", "controller.namespace=booster,rbac.scope=namespaces,rbac.workloadNamespaces={blue,green}")
+        docs = render(*args)
+        for kind in ("ClusterRole", "ClusterRoleBinding"):
+            self.assertFalse(resources(docs, kind))
+        for kind in ("Role", "RoleBinding"):
+            self.assertEqual(sorted(o["metadata"]["namespace"] for o in docs if o["kind"] == kind),
+                             sorted(["blue", "green", "booster", NAMESPACE]))
+        for role in (o for o in docs if o["kind"] == "Role" and o["metadata"]["namespace"] in ["blue", "green"]):
+            self.assertEqual([r["resources"] for r in role["rules"]], [["pods"], ["replicasets"], ["jobs"]])
+        for s in ("rbac.scope=namespaces", "rbac.workloadNamespaces={blue,green}",
+                  "rbac.scope=namespaces,rbac.workloadNamespaces={blue,blue}"):
+            self.assertTrue(render("--set", s, reject=True))
+
+    def test_admin_managed_rbac_keeps_stable_accounts(self):
+        docs = render("--set", "rbac.create=false")
+        self.assertEqual(len(resources(docs, "ServiceAccount")), 2)
+        self.assertFalse([d for d in docs if d["apiVersion"].startswith("rbac.")])
+
+    def test_scc_is_optional_and_never_elevated(self):
+        for profile in ("openshift", "openshift-route"):
+            self.assertNotIn("history-scc", resources(render(profile=profile), "Role"))
+            for scc in ("restricted-v2", "restricted-v3"):
+                docs = render("--set", "rbac.openShiftSCC=" + scc, profile=profile)
+                self.assertFalse(resources(docs, "SecurityContextConstraints"))
+                self.assertEqual(resources(docs, "Role")["history-scc"]["rules"], [
+                    {"apiGroups": ["security.openshift.io"], "resources": ["securitycontextconstraints"],
+                     "resourceNames": [scc], "verbs": ["use"]}])
+                binding = resources(docs, "RoleBinding")["history-scc"]
+                self.assertEqual({(s["namespace"], s["name"]) for s in binding["subjects"]},
+                                 {(NAMESPACE, "history-dashboard"), (NAMESPACE, "history-ingester")})
+                for app in workloads(docs).values():
+                    spec = pod(app)
+                    self.assertEqual(spec.get("hostUsers"), False if scc == "restricted-v3" else None)
+                    self.assertNotIn("runAsUser", spec["securityContext"])
+        self.assertTrue(render("--set", "rbac.openShiftSCC=restricted-v2", reject=True))
+        for scc in ["anyuid", "privileged", "hostnetwork"]:
+            self.assertTrue(render("--set", "rbac.openShiftSCC=" + scc, profile="openshift", reject=True))
+
+    def test_network_policy_component_selectors(self):
+        self.assertFalse(resources(render(), "NetworkPolicy"))
+        for profile in ("rancher", "kubernetes", "openshift", "openshift-route", "istio"):
+            docs = render("--set", "networkPolicy.enabled=true", profile=profile)
+            apps = workloads(docs)
+            policies = resources(docs, "NetworkPolicy")
+            self.assertEqual(len(policies), 2)
+            self.assertEqual(policies["history-ingester"]["spec"]["ingress"], [])
+            db = next(o["spec"] for n, o in policies.items() if n != "history-ingester")
+            self.assertEqual(db["podSelector"], apps["dashboard"]["selector"])
+            self.assertEqual(db["ingress"][0]["from"], [{"podSelector": apps["ingester"]["selector"]}])
+            self.assertEqual(db["ingress"][0]["ports"][0]["port"], 8080)
+            if profile in ("istio", "openshift-route"):
+                self.assertEqual(db["ingress"][1]["ports"][0]["port"], 4180 if profile == "openshift-route" else 8080)
+            else:
+                self.assertEqual(len(db["ingress"]), 1)
+
+    def test_restricted_egress(self):
+        rule = {"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}],
+                "ports": [{"protocol": "TCP", "port": 6443}]}
+        flags = ("--set", "networkPolicy.enabled=true,networkPolicy.restrictEgress=true")
+        opts = ("--set-json", "networkPolicy.ingesterEgress=" + json.dumps([rule]))
+        self.assertTrue(render(*flags, reject=True))
+        self.assertTrue(render(*opts, reject=True))
+        self.assertTrue(render(*flags, *opts, *POSTGRES, reject=True))
+        self.assertTrue(render(*flags, "--set-json", "networkPolicy.ingesterEgress=[{}]", reject=True))
+        docs = render(*flags, *opts)
+        policies = resources(docs, "NetworkPolicy")
+        self.assertEqual(policies["history-dashboard"]["spec"]["egress"], [])
+        eg = policies["history-ingester"]["spec"]["egress"]
+        self.assertEqual(eg[0]["to"], [{"podSelector": workloads(docs)["dashboard"]["selector"]}])
+        self.assertEqual(eg[1:], [rule])
 
     def test_single_sqlite_writer_retains_storage(self):
         objects = render()

@@ -5,9 +5,27 @@ controller:
   container: manager
 
 platform: kubernetes
+
+# The two ServiceAccounts are always created. Set create=false only if the
+# administrator has already applied templates/rbac.yaml for this exact release.
+rbac:
+  create: true
+  scope: cluster
+  workloadNamespaces: []
+  # Optional namespace-scoped use grant on an existing OpenShift SCC.
+  openShiftSCC: ""
+
+# Opt in for private clusters. The chart cannot infer the API server,
+# resolver, identity provider or database addresses seen by your CNI.
+networkPolicy:
+  enabled: false
+  restrictEgress: false
+  ingesterEgress: []
+  dashboardEgress: []
+
 image:
   repository: docker.io/mohankrishna999/kube-startup-cpu-dashboard
-  tag: "0.1.0"
+  tag: "0.1.1"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 

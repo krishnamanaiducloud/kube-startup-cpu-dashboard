@@ -1,8 +1,9 @@
-{{- if or .Values.route.enabled .Values.istio.enabled }}
+{{- $policy := .Values.networkPolicy -}}
+{{- if or $policy.enabled .Values.route.enabled .Values.istio.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ ternary "startup-boost-dashboard-ingress" "startup-boost-dashboard-istio-ingress" .Values.route.enabled }}
+  name: {{ if .Values.route.enabled }}startup-boost-dashboard-ingress{{ else if .Values.istio.enabled }}startup-boost-dashboard-istio-ingress{{ else }}{{ .Release.Name }}-dashboard{{ end }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "metrics.labels" . | nindent 4 }}
@@ -10,14 +11,25 @@ spec:
   podSelector:
     matchLabels:
       {{- include "metrics.dashboardSelector" . | nindent 6 }}
-  policyTypes: ["Ingress"]
+  policyTypes:
+    - Ingress
+    {{- if $policy.restrictEgress }}
+    - Egress
+    {{- end }}
   ingress:
-    # Preserve private access for trusted clients in the application namespace.
     - from:
+        {{- if $policy.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "metrics.ingesterSelector" . | nindent 14 }}
+        {{- else }}
+        # Preserve the existing trusted-namespace profile on upgrades.
         - podSelector: {}
+        {{- end }}
       ports:
         - protocol: TCP
           port: 8080
+    {{- if or .Values.route.enabled .Values.istio.enabled }}
     - from:
         - namespaceSelector:
             matchLabels:
@@ -29,4 +41,38 @@ spec:
       ports:
         - protocol: TCP
           port: {{ ternary 4180 8080 .Values.route.enabled }}
+    {{- end }}
+  {{- if $policy.restrictEgress }}
+  egress: {{ toJson $policy.dashboardEgress }}
+  {{- end }}
+{{- end }}
+{{- if $policy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-ingester
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "metrics.ingesterSelector" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if $policy.restrictEgress }}
+    - Egress
+    {{- end }}
+  ingress: []
+  {{- if $policy.restrictEgress }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "metrics.dashboardSelector" . | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+    {{- toYaml $policy.ingesterEgress | nindent 4 }}
+  {{- end }}
 {{- end }}

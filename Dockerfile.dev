@@ -1,0 +1,33 @@
+# syntax=docker/dockerfile:1.12
+# Development only. Build the matching production image first.
+ARG PRODUCTION_IMAGE=docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS debug-tools
+RUN apk add --no-cache build-base busybox=1.38.0-r13 ssl_client=1.38.0-r13
+ADD --checksum=sha256:1d9c4569215c99f8e8e1c4a8aa405a89105de45bb1ce010a6bfba9dfa74049e8 https://www.sqlite.org/2026/sqlite-autoconf-3550000.tar.gz /tmp/sqlite.tgz
+FROM $PRODUCTION_IMAGE AS production
+FROM debug-tools AS cli
+# Link the CLI against the exact patched library used by the application.
+COPY --from=production /usr/lib/libsqlite3.so.3.55.0 /tmp/libsqlite3.so
+WORKDIR /tmp
+RUN tar xzf sqlite.tgz
+WORKDIR /tmp/sqlite-autoconf-3550000
+RUN cc -Os -D_GNU_SOURCE -DSQLITE_ENABLE_SESSION -DSQLITE_ENABLE_FTS5 \
+       -I. -D_FORTIFY_SOURCE=2 -fstack-protector-strong -Wl,-z,relro,-z,now \
+       -o /tmp/sqlite3 shell.c /tmp/libsqlite3.so -lm -ldl && strip /tmp/sqlite3
+
+FROM production AS development
+ARG REVISION
+LABEL org.opencontainers.image.title="Kube Startup CPU Dashboard (development only)" \
+      org.opencontainers.image.version="0.1.1" \
+      org.opencontainers.image.revision="$REVISION" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard"
+USER 0
+COPY --from=cli /tmp/sqlite3 /usr/bin/sqlite3
+COPY --from=debug-tools /bin/busybox /bin/busybox
+COPY --from=debug-tools /usr/bin/ssl_client /usr/bin/ssl_client
+RUN ["/bin/busybox", "--install", "-s", "/bin"]
+USER 65532:0
+RUN ["/usr/bin/sqlite3", ":memory:", "select sqlite_version();"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["/usr/bin/node", "/opt/app/healthcheck.cjs"]

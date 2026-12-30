@@ -21,7 +21,9 @@ One image provides two Deployments. The elected ingester follows structured cont
 
 ## Install
 
-Use a Kubernetes cluster with Helm 3 or 4, kubectl and a writable StorageClass for SQLite, or supply an external PostgreSQL database. The release image targets Linux amd64. Installation requires permissions for cluster-wide metadata reads, namespaced controller log access, Lease coordination, storage checks and the associated RBAC objects.
+The [installation guide packaged for Artifact Hub](deploy/helm/kube-startup-cpu-dashboard/README.md) covers Kubernetes, Kind, Rancher, OpenShift, optional Route and Istio, restricted namespaces, administrator-managed RBAC, default-deny networks, PostgreSQL and upgrade checks. Use the OpenShift instructions for namespace-assigned UIDs. The chart can restrict workload metadata access by namespace. This does not filter events in the Google controller logs.
+
+Use a Kubernetes cluster with OCI-capable Helm 3 or 4, kubectl and a writable StorageClass for SQLite, or supply an external PostgreSQL database. The release image targets Linux amd64. The chart grants the ingester controller log access, Lease coordination and workload reads. Workload reads default to cluster-wide and can be scoped to selected namespaces. Administrators can provision these grants separately.
 
 Install the Google booster separately if it is absent. For a fresh compatible cluster, the experiment used version v0.21.8. Review the [upstream requirements](https://github.com/google/kube-startup-cpu-boost#installation) for in-place CPU resizing and admission before installing.
 
@@ -33,13 +35,30 @@ kubectl -n kube-startup-cpu-boost-system rollout status deployment/kube-startup-
 For a new database, install the dashboard and ingester together.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.0 -n kube-startup-cpu-boost-system --wait
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 -n cpu-history --create-namespace --set controller.namespace=kube-startup-cpu-boost-system --set networkPolicy.enabled=true --wait
 ```
 
 If a dashboard or retained volume already exists, follow the [storage migration guide](deploy/helm/kube-startup-cpu-dashboard/README.md#storage-and-migration) first. Install one release per application namespace. The default Service is private. Forward it and open [the dashboard](http://127.0.0.1:8080).
 
 ```sh
-kubectl -n kube-startup-cpu-boost-system port-forward svc/boost-dashboard 8080:80
+kubectl -n cpu-history port-forward svc/boost-dashboard 8080:80
+```
+
+## Production and development images
+
+[GitHub source](https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard) · [Docker Hub](https://hub.docker.com/r/mohankrishna999/kube-startup-cpu-dashboard)
+
+| Linux amd64 image | Use |
+| --- | --- |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1` | Chart default. Shell-free runtime containing Node.js, native SQLite, CA certificates, time zone and ICU data, shared libraries, the Go ingester and launcher. |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev` | **Development only. Never deploy this image in production.** Adds BusyBox including sh, ps and wget, plus a SQLite CLI linked to the application's patched library. |
+
+Both select `dashboard` by default or accept `ingester` as the only argument. Both carry application version 0.1.1. Production has no shell, package manager, compiler or Node build toolchain. The database needs a writable volume at `/data`. The temporary directory and HOME are `/tmp`. No passwd entry is required. Run these commands to pull the images and inspect the development tools.
+
+```sh
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev
+docker run --rm --entrypoint /bin/sh docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.1-dev -c 'ps && sqlite3 --version'
 ```
 
 ## Configuration
@@ -58,6 +77,11 @@ kubectl -n kube-startup-cpu-boost-system port-forward svc/boost-dashboard 8080:8
 | `ingester.replicas` | `2` | A Lease selects the active reader |
 | `image.pullPolicy` | `IfNotPresent` | The Kind preload profile uses Never |
 | `platform` | `kubernetes` | OpenShift delegates UID and group selection to namespace policy |
+| `rbac.create` | `true` | Install access rules and bindings. Set false only after administrator provisioning. |
+| `rbac.scope` | `cluster` | Use `namespaces` and `rbac.workloadNamespaces` to limit pod and owner reads. |
+| `rbac.openShiftSCC` | Empty | Optional namespaced use of an existing restricted-v2 or restricted-v3 SCC |
+| `networkPolicy.enabled` | `false` | Limit ingress to the ingester and selected proxy or gateway on enforcing CNIs |
+| `networkPolicy.restrictEgress` | `false` | Use explicit `ingesterEgress` and `dashboardEgress` destinations |
 
 See [values.yaml](deploy/helm/kube-startup-cpu-dashboard/values.yaml) and [platform profiles](deploy/helm/kube-startup-cpu-dashboard/profiles/) for Rancher, Kind, Kubernetes, OpenShift and Istio. Use the OpenShift profile when the cluster assigns arbitrary UIDs. Validate admission, storage permissions and network access on your cluster. Protect browser and ingestion endpoints with authenticated access before exposing them.
 
@@ -89,17 +113,17 @@ The dashboard captured all 182 expected events across the warm-ups and measured 
 
 ## Upgrade and uninstall
 
-Back up the database and verify a restore before upgrading. Preserve the namespace, backend, claim, retention policy and Secret. Use the same settings file as the current installation. For an installation using only defaults, omit the values file.
+Back up the database and verify a restore before upgrading. Preserve the namespace, backend, claim, retention policy and Secret. Follow the [upgrade instructions](deploy/helm/kube-startup-cpu-dashboard/README.md#upgrade-and-uninstall) to prepare history-values.yaml. Replace cpu-history with your existing namespace in all commands. Older releases may be in kube-startup-cpu-boost-system.
 
 ```sh
-helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.0 -n kube-startup-cpu-boost-system --wait
-helm status history -n kube-startup-cpu-boost-system
+helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.1 -n cpu-history --reset-values -f history-values.yaml --wait
+helm status history -n cpu-history
 ```
 
 To remove the two Deployments, run the following separately.
 
 ```sh
-helm uninstall history -n kube-startup-cpu-boost-system
+helm uninstall history -n cpu-history
 ```
 
 The managed PVC is retained. Reinstall with `--set database.sqlite.existingClaim=history-sqlite` to reuse it, preserving the original retention setting explicitly. Namespace or PVC deletion can destroy data. External PostgreSQL and the separately installed booster remain under your control.
@@ -109,6 +133,16 @@ The managed PVC is retained. Reinstall with `--set database.sqlite.existingClaim
 The ingester retries delivery from a bounded in-memory queue. Log rotation or an outage longer than the replay window can leave gaps. Missing controller fields can limit event correlation. SQLite supports a single writer and needs working filesystem locks. Use PostgreSQL for multiple dashboard replicas. Read [security and scan notes](SECURITY-SCAN-NOTES.md) before distribution.
 
 ## Development
+
+Build the production image first. The development build inherits that local image, including its entrypoint and health check. Use a clean checkout and pass the same revision to both builds.
+
+```sh
+REVISION=$(git rev-parse HEAD)
+IMAGE=mohankrishna999/kube-startup-cpu-dashboard
+docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -t "$IMAGE:0.1.1" .
+docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -f Dockerfile.dev -t "$IMAGE:0.1.1-dev" .
+```
+
 
 ```sh
 node internal/events/generate.js --check

@@ -31,8 +31,12 @@ spec:
         sidecar.istio.io/inject: "true"
         {{- end }}
     spec:
+      serviceAccountName: {{ .Release.Name }}-dashboard
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- if and (eq .Values.platform "openshift") (eq .Values.rbac.openShiftSCC "restricted-v3") }}
+      hostUsers: false
+      {{- end }}
       terminationGracePeriodSeconds: 30
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:

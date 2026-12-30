@@ -1,6 +1,13 @@
 Kube Startup CPU Dashboard
 Copyright 2026 Mohankrishna Podile
 
+The Linux containers include dynamically linked GCC runtime libraries
+under the applicable GPL/LGPL and GCC Runtime Library Exception terms.
+The development image adds BusyBox and ssl_client (GPL-2.0-only).
+See SECURITY-SCAN-NOTES.md for Alpine package versions, attribution,
+build recipes and corresponding source locations. The application uses
+SQLite, including downstream security fixes described in build/metadata.py.
+
 Third-party notices for dependencies distributed with the ingester.
 
 github.com/go-openapi/jsonpointer@v1.0.2

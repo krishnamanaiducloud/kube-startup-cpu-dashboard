@@ -59,20 +59,38 @@ The warning remains visible and unsuppressed. The release check compares
 the anonymous pull digest with the pushed digest and verifies the image
 running in a fresh Kind installation.
 
+The 0.1.1 chart and both Deployments use the same Docker Hub repository
+with tag 0.1.1. KSV-0125 remains visible. The restricted Kind upgrade used
+a preloaded image. Verify the public digest independently when releasing
+this version. The optional OAuth2 Proxy comes from a different registry
+and requires a separate trust decision.
+
 The earlier Kind preload used the Never pull policy. That test did not
 verify public pulls. Review new versions, alternate repositories and optional
 third-party sidecars independently against the target cluster's policy.
 
 ## Release image license inventory
 
-Syft identified 577 components in the Linux amd64 release image. The following 13 Alpine packages account for the GPL and LGPL entries. The SBOM reports package-level expressions, which can cover several files with different terms. License severity describes a distribution review obligation, independent of vulnerability severity.
+The 0.1.0 Linux amd64 SBOM contained 577 components. In 0.1.1 the
+production image uses a scratch filesystem assembled from selected Alpine
+runtime files. Both images retain the complete donor APK inventory so
+scanners can identify dependencies. This conservatively includes packages
+whose tools are absent. Production contains no apk or libapk, shell, BusyBox,
+ssl_client, scanelf or musl command-line utilities. The development image
+adds the matching BusyBox and ssl_client binaries and a SQLite CLI linked
+to the same patched shared library. The SQLite native module uses the
+installed library at runtime. Query SELECT sqlite_version() to verify it,
+since the compile-time header version can differ. The application uses
+a static Go launcher and requires neither a shell nor a passwd entry.
+The license table describes the donor package set, including historical
+0.1.0 usage. The following 13 Alpine packages account for the GPL and LGPL entries. The SBOM reports package-level expressions, which can cover several files with different terms. License severity describes a distribution review obligation, independent of vulnerability severity.
 
 | Package | Version | SBOM license | Where used and what distribution requires |
 | --- | --- | --- | --- |
 | alpine-baselayout | 3.8.0-r0 | GPL-2.0-only | OS directory setup and scripts. Preserve notices and provide corresponding source. |
 | alpine-baselayout-data | 3.8.0-r0 | GPL-2.0-only | OS configuration data. Preserve notices and provide the matching source package. |
 | apk-tools | 3.0.15-r0 | GPL-2.0-only | OS package manager. Supply the matching source, patches and build instructions. |
-| busybox | 1.38.0-r13 | GPL-2.0-only | OS utilities and the shell that starts the selected component. Supply source and the Alpine build configuration. |
+| busybox | 1.38.0-r13 | GPL-2.0-only | OS utilities and shell in 0.1.0 and the 0.1.1 development image. Supply source and the Alpine build configuration. |
 | busybox-binsh | 1.38.0-r13 | GPL-2.0-only | OS shell provider. Include the corresponding BusyBox source and configuration. |
 | libapk | 3.0.15-r0 | GPL-2.0-only | Shared library for apk-tools, outside the application linkage. Supply matching apk-tools source. |
 | libatomic | 15.2.0-r9 | GPL-2.0-or-later AND LGPL-2.1-or-later | GCC runtime installed in the OS. Absent from the inspected Node process. Retain the applicable GCC terms and matching runtime source. |

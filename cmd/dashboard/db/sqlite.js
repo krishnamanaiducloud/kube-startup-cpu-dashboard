@@ -91,6 +91,15 @@ class SQLiteDatabase {
     process.env.SQLITE_TMPDIR = this.temporaryDirectory;
 
     const sqlite3 = sqlite3Module || require("sqlite3").verbose();
+    // SQLite normally creates a 0644 file. Create it exclusively with group
+    // write access under the image's 0007 umask. Never truncate an existing DB.
+    if (filename !== ":memory:" && !filename.startsWith("file:")) {
+      try {
+        fs.closeSync(fs.openSync(filename, "wx", 0o660));
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+    }
     this.handle = new sqlite3.Database(filename);
     this.handle.configure("busyTimeout", busyTimeoutMs);
   }

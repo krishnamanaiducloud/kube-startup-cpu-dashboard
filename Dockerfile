@@ -141,27 +141,53 @@ COPY --from=sqlite-proof /pkg/var/lib/db/sbom /var/lib/db/sbom
 # Writable mount points for SQLite and optional ingester TLS certificates.
 RUN mkdir -p /data /certs && chown 65532:0 /data /certs && chmod 0770 /data /certs
 
+
+# Assemble a shell-free runtime. Keep the unmodified APK inventory from
+# the donor for scanners, including conservative build-only entries.
+FROM rootfs AS minimal
+RUN apk add --no-cache tzdata && mkdir -p /runtime/tmp \
+    && chmod 1777 /runtime/tmp && chmod 2770 /data \
+    && cp -a --parents /data /certs /etc/alpine-release /etc/os-release \
+       /etc/ssl /lib/ld-musl-* /lib/libc.musl-* /lib/apk/db/installed \
+       /usr/bin/node /usr/lib/*.so* /usr/lib/os-release /usr/share/icu \
+       /usr/share/zoneinfo /var/lib/db/sbom /runtime/ \
+    && rm -f /runtime/usr/lib/libapk.so* \
+    && test -s /runtime/etc/ssl/certs/ca-certificates.crt \
+    && test -s /runtime/usr/share/zoneinfo/America/Chicago
+
+FROM ingester-build AS launcher
+COPY build/launcher.go ./
+RUN GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/launcher launcher.go
+
+FROM dashboard-test AS application
+COPY build/prune-runtime.cjs ./
+RUN --network=none node prune-runtime.cjs
+
 FROM scratch AS runtime
+ARG REVISION
 LABEL org.opencontainers.image.title="Kube Startup CPU Dashboard" \
-      org.opencontainers.image.version="0.1.0" \
+      org.opencontainers.image.revision="$REVISION" \
+      org.opencontainers.image.version="0.1.1" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard"
 COPY LICENSE NOTICE /usr/share/licenses/kube-startup-cpu-dashboard/
 COPY --from=ingester-build /licenses/ /usr/share/licenses/ingester/
-COPY --from=rootfs / /
+COPY --from=minimal /runtime/ /
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    HOME=/tmp \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     APP_DIR=/opt/app \
     DATA_DIR=/data \
     NODE_ENV=production \
     PORT=8080
 WORKDIR /opt/app
 COPY --from=ingester-build /out/ingester /usr/local/bin/ingester
-COPY --from=dashboard-test /opt/app/cmd/dashboard/node_modules ./cmd/dashboard/node_modules
-COPY --from=dashboard-test /opt/app/cmd/dashboard/server.js ./cmd/dashboard/
-COPY --from=dashboard-test /opt/app/cmd/dashboard/db ./cmd/dashboard/db
-COPY --from=dashboard-test /opt/app/cmd/dashboard/public ./cmd/dashboard/public
-COPY --from=dashboard-test /opt/app/internal/events/events.generated.js ./internal/events/
-COPY --chmod=0555 build/entrypoint.sh /usr/local/bin/kube-startup-cpu-dashboard
+COPY --from=application /opt/app/cmd/dashboard/node_modules ./cmd/dashboard/node_modules
+COPY --from=application /opt/app/cmd/dashboard/server.js ./cmd/dashboard/
+COPY --from=application /opt/app/cmd/dashboard/db ./cmd/dashboard/db
+COPY --from=application /opt/app/cmd/dashboard/public ./cmd/dashboard/public
+COPY --from=application /opt/app/internal/events/events.generated.js ./internal/events/
+COPY --from=launcher --chmod=0555 /out/launcher /usr/local/bin/kube-startup-cpu-dashboard
 COPY build/healthcheck.cjs ./healthcheck.cjs
 
 USER 65532:0

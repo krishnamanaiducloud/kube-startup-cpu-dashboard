@@ -1,3 +1,21 @@
+{{- $permissions := .Values.rbac -}}
+{{- if ne (eq $permissions.scope "namespaces") (not (empty $permissions.workloadNamespaces)) }}
+  {{- fail "Set rbac.scope=namespaces with a nonempty rbac.workloadNamespaces list, or cluster with no namespace list" }}
+{{- end }}
+{{- if and $permissions.openShiftSCC (ne .Values.platform "openshift") }}
+  {{- fail "rbac.openShiftSCC requires platform=openshift" }}
+{{- end }}
+{{- $policy := .Values.networkPolicy -}}
+{{- if $policy.restrictEgress }}
+  {{- if or (not $policy.enabled) (empty $policy.ingesterEgress) }}
+    {{- fail "Restricted egress requires networkPolicy.enabled and ingesterEgress rules for DNS and the Kubernetes API" }}
+  {{- end }}
+  {{- if and (or (eq .Values.database.mode "postgres") .Values.route.enabled .Values.istio.enabled) (empty $policy.dashboardEgress) }}
+    {{- fail "Provide dashboardEgress rules for DNS and selected external services" }}
+  {{- end }}
+{{- else if or $policy.ingesterEgress $policy.dashboardEgress }}
+  {{- fail "Set networkPolicy.restrictEgress=true to apply egress rules" }}
+{{- end }}
 {{- if eq .Release.Name "startup-boost" }}
   {{- fail "The release name startup-boost collides with the legacy dashboard. Pick a distinct name." }}
 {{- end }}

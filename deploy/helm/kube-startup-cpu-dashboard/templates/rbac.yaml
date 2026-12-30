@@ -1,14 +1,7 @@
+{{- if .Values.rbac.create }}
 {{- $sa := include "metrics.ingesterSA" . -}}
 {{- $reader := include "metrics.reader" . -}}
 {{- $controllerNS := include "metrics.controllerNamespace" . -}}
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ $sa }}
-  namespace: {{ .Release.Namespace }}
-  labels:
-    {{- include "metrics.labels" . | nindent 4 }}
----
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -19,7 +12,12 @@ metadata:
 rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    resourceNames: ["log-ingester"]
+    verbs: ["get", "update"]
+  # RBAC cannot restrict a create request by resource name.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -47,7 +45,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch"]
+    verbs: ["list"]
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
@@ -67,13 +65,20 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ $reader }}
+{{- $cluster := eq .Values.rbac.scope "cluster" }}
+{{- $namespaces := .Values.rbac.workloadNamespaces }}
+{{- if $cluster }}{{ $namespaces = list "" }}{{ end }}
+{{- range $ns := $namespaces }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
+kind: {{ ternary "ClusterRole" "Role" $cluster }}
 metadata:
-  name: {{ $reader }}
+  name: {{ $reader }}{{ if not $cluster }}-workloads{{ end }}
+  {{- if not $cluster }}
+  namespace: {{ $ns | quote }}
+  {{- end }}
   labels:
-    {{- include "metrics.labels" . | nindent 4 }}
+    {{- include "metrics.labels" $ | nindent 4 }}
 rules:
   - apiGroups: [""]
     resources: ["pods"]
@@ -86,16 +91,55 @@ rules:
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
+kind: {{ ternary "ClusterRoleBinding" "RoleBinding" $cluster }}
 metadata:
-  name: {{ $reader }}
+  name: {{ $reader }}{{ if not $cluster }}-workloads{{ end }}
+  {{- if not $cluster }}
+  namespace: {{ $ns | quote }}
+  {{- end }}
   labels:
-    {{- include "metrics.labels" . | nindent 4 }}
+    {{- include "metrics.labels" $ | nindent 4 }}
 subjects:
   - kind: ServiceAccount
     name: {{ $sa }}
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ $.Release.Namespace }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: {{ $reader }}
+  kind: {{ ternary "ClusterRole" "Role" $cluster }}
+  name: {{ $reader }}{{ if not $cluster }}-workloads{{ end }}
+{{- end }}
+{{- with .Values.rbac.openShiftSCC }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Release.Name }}-scc
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    resourceNames: [{{ . | quote }}]
+    verbs: ["use"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-scc
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" $ | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ $.Release.Namespace }}
+  - kind: ServiceAccount
+    name: {{ $.Release.Name }}-dashboard
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.Release.Name }}-scc
+{{- end }}
+{{- end }}
