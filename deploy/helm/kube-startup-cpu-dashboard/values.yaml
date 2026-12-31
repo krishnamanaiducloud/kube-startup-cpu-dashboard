@@ -25,7 +25,7 @@ networkPolicy:
 
 image:
   repository: docker.io/mohankrishna999/kube-startup-cpu-dashboard
-  tag: "0.1.2"
+  tag: "0.2.0"
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
@@ -60,7 +60,7 @@ dashboard:
     PG_CONNECTION_TIMEOUT_MS: "5000"
   resources:
     requests: {cpu: 50m, memory: 128Mi}
-    limits: {cpu: 500m, memory: 512Mi}
+    limits: {cpu: 1500m, memory: 1536Mi}
 
 ingester:
   replicas: 2
@@ -93,3 +93,24 @@ istio:
   gateways: []
   ingressNamespace: istio-system
   trustDomain: cluster.local
+
+# Private UI and separate, read-only sample database.
+experience:
+  demo: false
+  clusterName: ""
+  revertWindowSeconds: 300
+  staleSeconds: 3600
+  sourceHealth: true
+service:
+  annotations: {}
+security:
+  seccompProfile: RuntimeDefault
+  readOnlyRootFilesystem: true
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+  controllerNamespace: ""
+auth:
+  existingSecret: ""

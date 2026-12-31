@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -326,6 +327,8 @@ func parseLogLine(line string) *BoostEvent {
 // =========================
 //
 
+var activeStreams atomic.Int64
+
 func newHealthHandler(state *runtimeState) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -342,6 +345,7 @@ func newHealthHandler(state *runtimeState) http.Handler {
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{
 			"ok":             state.ready.Load(),
 			"leader":         state.leading.Load(),
+			"activeStreams":  activeStreams.Load(),
 			"identity":       state.identity,
 			"observedLeader": state.observedLeader.Load().(string),
 		})
@@ -511,6 +515,8 @@ func (t *logTailer) tailPodLogs(ctx context.Context, podName, podUID string) {
 		return
 	}
 	defer stream.Close()
+	activeStreams.Add(1)
+	defer activeStreams.Add(-1)
 
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1*1024*1024)

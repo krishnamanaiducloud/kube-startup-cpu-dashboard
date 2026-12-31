@@ -1,4 +1,4 @@
-{{- if .Values.route.enabled }}
+{{- if or .Values.route.enabled .Values.ingress.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -19,6 +19,29 @@ spec:
       targetPort: oauth-proxy
       protocol: TCP
 ---
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  namespace: {{ .Release.Namespace }}
+spec:
+  ingressClassName: {{ required "ingress.className is required" .Values.ingress.className | quote }}
+  tls:
+    - hosts: [{{ required "ingress.host is required" .Values.ingress.host | quote }}]
+      secretName: {{ required "ingress.tlsSecret is required" .Values.ingress.tlsSecret | quote }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /boost-dashboard
+            pathType: Prefix
+            backend:
+              service:
+                name: boost-dashboard-route
+                port:
+                  number: 80
+{{- else }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
@@ -44,4 +67,6 @@ spec:
     termination: edge
     insecureEdgeTerminationPolicy: Redirect
   wildcardPolicy: None
+{{- end }}
+
 {{- end }}

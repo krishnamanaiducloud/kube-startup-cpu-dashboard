@@ -142,18 +142,42 @@ COPY --from=sqlite-proof /pkg/var/lib/db/sbom /var/lib/db/sbom
 RUN mkdir -p /data /certs && chown 65532:0 /data /certs && chmod 0770 /data /certs
 
 
-# Assemble a shell-free runtime. Keep the unmodified APK inventory from
-# the donor for scanners, including conservative build-only entries.
+# Build the shell-free runtime from the signed dependency closure.
+FROM ${RUNTIME_IMAGE} AS openssl-fix
+RUN apk add --no-cache build-base perl linux-headers openssl patch dash
+WORKDIR /fix
+ADD --checksum=sha256:809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz openssl.tar.gz
+ADD --checksum=sha256:2c2a48ed62307c0bddde95ee08f51b8becbd80cf54f42a602cc11a90a202bc7c https://github.com/openssl/openssl/commit/7b8b76968ed09e0d9b9e4a920f269c4b639953f9.patch fix.patch
+RUN tar xzf openssl.tar.gz
+WORKDIR /fix/openssl-3.5.10
+RUN patch --fuzz=0 -p1 < ../fix.patch \
+    && ./Configure linux-x86_64 --prefix=/usr --libdir=lib --openssldir=/etc/ssl shared no-tests no-async no-zlib \
+    && make -j4 build_libs && strip libssl.so.3 libcrypto.so.3
+WORKDIR /fix
+COPY build/package-openssl.sh ./
+RUN --network=none --mount=type=tmpfs,target=/sign sh package-openssl.sh
+
+# Resolve a separate runtime package set. The donor has a genuine /bin/sh
+# dependency for installer scripts. No shell is copied into production.
 FROM rootfs AS minimal
-RUN apk add --no-cache tzdata && mkdir -p /runtime/tmp \
+RUN --mount=type=bind,from=openssl-fix,source=/out,target=/tmp/ssl,ro \
+    --mount=type=bind,from=backports,source=/out,target=/tmp/sql,ro \
+    mkdir -p /donor/etc/apk/keys /runtime/tmp \
+    && cp /etc/apk/keys/* /tmp/ssl/keys/* /tmp/sql/keys/* /donor/etc/apk/keys/ \
+    && cp /etc/apk/repositories /donor/etc/apk/ \
+    && apk --timeout 30 --root /donor --initdb --no-scripts --no-cache add \
+       /tmp/ssl/*.apk /tmp/sql/*.apk ca-certificates-bundle libatomic libstdc++ icu-data-full tzdata 'nodejs=26.15.1-r0' \
+    && test ! -e /donor/bin/busybox \
     && chmod 1777 /runtime/tmp && chmod 2770 /data \
-    && cp -a --parents /data /certs /etc/alpine-release /etc/os-release \
-       /etc/ssl /lib/ld-musl-* /lib/libc.musl-* /lib/apk/db/installed \
-       /usr/bin/node /usr/lib/*.so* /usr/lib/os-release /usr/share/icu \
-       /usr/share/zoneinfo /var/lib/db/sbom /runtime/ \
-    && rm -f /runtime/usr/lib/libapk.so* \
+    && cp -a --parents /data /certs /etc/alpine-release /etc/os-release /etc/ssl /usr/lib/os-release /var/lib/db/sbom /runtime/ \
+    && test -s /donor/lib/apk/db/installed
+WORKDIR /donor
+RUN cp -a --parents lib/ld-musl-* lib/libc.musl-* lib/apk/db/installed etc/apk/world usr/bin/node usr/lib/*.so* usr/share/icu usr/share/zoneinfo /runtime/ \
     && test -s /runtime/etc/ssl/certs/ca-certificates.crt \
-    && test -s /runtime/usr/share/zoneinfo/America/Chicago
+    && test -s /runtime/usr/share/zoneinfo/America/Chicago \
+    && chroot /runtime /usr/bin/node -e 'require("node:crypto").randomBytes(32); console.log(process.versions.openssl)'
+COPY --from=openssl-fix /fix/openssl-3.5.10/LICENSE.txt /runtime/usr/share/licenses/openssl/LICENSE.txt
+COPY --from=openssl-fix /fix/fix.patch /runtime/usr/share/doc/openssl/CVE-2026-120664.patch
 
 FROM ingester-build AS launcher
 COPY build/launcher.go ./
@@ -161,13 +185,13 @@ RUN GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/launcher laun
 
 FROM dashboard-test AS application
 COPY build/prune-runtime.cjs ./
-RUN --network=none node prune-runtime.cjs
+RUN --network=none node prune-runtime.cjs && chmod -R a+rX /opt/app
 
 FROM scratch AS runtime
 ARG REVISION
 LABEL org.opencontainers.image.title="Kube Startup CPU Dashboard" \
       org.opencontainers.image.revision="$REVISION" \
-      org.opencontainers.image.version="0.1.2" \
+      org.opencontainers.image.version="0.2.0" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard"
 COPY LICENSE NOTICE /usr/share/licenses/kube-startup-cpu-dashboard/
@@ -188,7 +212,7 @@ COPY --from=application /opt/app/cmd/dashboard/db ./cmd/dashboard/db
 COPY --from=application /opt/app/cmd/dashboard/public ./cmd/dashboard/public
 COPY --from=application /opt/app/internal/events/events.generated.js ./internal/events/
 COPY --from=launcher --chmod=0555 /out/launcher /usr/local/bin/kube-startup-cpu-dashboard
-COPY build/healthcheck.cjs ./healthcheck.cjs
+COPY --chmod=0444 build/healthcheck.cjs ./healthcheck.cjs
 
 USER 65532:0
 EXPOSE 8080 8443

@@ -84,7 +84,7 @@ test("SQLite migration, adapter methods, deduplication, and retention", async (t
   assert.equal(await database.isReady(), true);
   assert.deepEqual(
     await database.all("SELECT version FROM dashboard_schema_migrations"),
-    [{ version: 1 }]
+    [{ version: 1 }, { version: 2 }]
   );
 
   const first = await database.insertEvent(eventValues());

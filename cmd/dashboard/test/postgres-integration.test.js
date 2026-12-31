@@ -27,9 +27,23 @@ test(
 
     const summary = await database.get(
       "SELECT COUNT(*) AS total_events FROM boosts WHERE event_uid = ?",
-      [eventUid]
+      [eventUid],
     );
     assert.equal(summary.total_events, 1);
     assert.equal(typeof summary.total_events, "number");
-  }
+    const { history } = require("../db/explorer");
+    const selected = (await history(database, { namespace: "default" })).find(
+      (row) => row.event_uid === eventUid,
+    );
+    assert.ok(selected.received_at.endsWith("Z"));
+    assert.equal(selected.pod, "example-pod");
+    assert.equal(
+      (
+        await database.get(
+          "SELECT count(*) AS n FROM dashboard_schema_migrations WHERE version=2",
+        )
+      ).n,
+      1,
+    );
+  },
 );

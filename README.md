@@ -6,6 +6,46 @@ Search a pod's boost history by namespace, name, workload or container. Inspect 
 
 [Google's kube-startup-cpu-boost](https://github.com/google/kube-startup-cpu-boost) applies and reverts CPU boosts. This project preserves the individual events from its controller logs. A boost can end on a timer or a pod condition. Its duration alone cannot tell you whether the application started faster.
 
+## Read the dashboard
+
+Google’s external controller boosts CPU. This independent dashboard measures and preserves history. It does not change policies, measure startup latency or claim Google affiliation.
+
+- **Overview** shows the selected events. Each increase is one recorded boost. Reverts are separate events. A pod is a namespace and pod name, a container adds its recorded name. A reused pod name counts once in that scope. Event buckets are UTC, left-closed and right-open. The table shows nonempty buckets. High-cardinality charts keep the 11 busiest series and combine remaining series as Other groups.
+- **Events** supports exact filters, literal search, sort, pagination and selectable columns. Select a pod for source IDs, quality notes and the increase/revert timeline. Bookmark the URL or save a named view in browser storage. Share query strings only with authorized readers.
+- **Workloads** groups by namespace and recorded owner kind/name. Missing owners are grouped as unreported. Select an owner to inspect the events. No policy selectors are inferred.
+- **Data health** distinguishes event occurrence, latest successful insert across the dataset, and last successful UI refresh. Pre-upgrade rows have no receipt time. An old event may mean idle workloads. An open controller log stream shows connectivity only. Duplicate IDs and failed inserts are counters for the current dashboard process. The source does not report a dropped-event total.
+- **Export** downloads the complete filtered snapshot as CSV or JSON. Changes to the selected snapshot return HTTP 409. Exports above `dashboard.env.MAX_EXPORT_ROWS` (10,000 by default) return HTTP 413. Narrow the selection instead of accepting an incomplete file. CSV includes metadata per row and protects formula-like cells. Audit logs contain request ID, count, format and dataset only.
+- **Settings & about** controls auto-refresh. Dates and times are UTC. The theme control is in the header.
+
+Pairing uses namespace, pod, container and boost name in event-time and row-ID order. Conflicting UIDs never match. A missing UID is flagged when pairing by name. A second increase supersedes an open candidate. Missing container identity, identical adjacent observations, clock skew and incomplete CPU values remain visible. An overdue increase means a compatible revert was not observed within the configured window. Missing logs or retention can also explain an unmatched event.
+
+Completion is matched increases without a known CPU mismatch divided by selected increases. It does not prove controller success. The median and nearest-rank p95 use matched intervals. Added request CPU-seconds sum (request after − request before) in cores × elapsed seconds for eligible increases. Missing request values and known mismatches are excluded. Limits and actual usage are separate. A partner outside the selection supplies context only. Set both dates to compare against an adjacent preceding interval of equal length when it contains observations.
+
+### Isolated demo and operating limits
+
+Set `experience.demo=true` for a lab and choose **View sample data**. A per-process, in-memory SQLite database seeds 37 example events, including one overdue increase and an incomplete limit. It is never written to the live database. Select **Return to live** to leave it. The default is disabled. The demo is ephemeral and its timestamps reset when a replica starts.
+
+Set `experience.clusterName` to an operator-supplied label. `experience.revertWindowSeconds` defaults to 300 and `experience.staleSeconds` to 3600. The optional `experience.sourceHealth` lookup uses a headless Service. For restricted egress allow DNS and TCP port 8080 from the dashboard to the ingester pods. Otherwise status may be unknown. Disabling this lookup leaves event recording unchanged.
+
+The dashboard requests 50m CPU and 128Mi RAM by default and limits a replica to 1500m CPU and 1536Mi RAM. History is read in 2,000-row batches. For an interactive query above 120,000 source rows, narrow by namespace, pod or container before pairing. This explicit bound excludes no stored rows silently. There is no lossy rollup. Configure retention and back up persistent storage before an upgrade. Migration 2 adds nullable receipt and inference markers and five lookup indexes. An older application can read the extended table on rollback. Do not remove the new columns or the retained PVC.
+
+### Optional authenticated Kubernetes Ingress
+
+By default the Services are private. Only trusted ingesters should reach the write API. Keep read access behind an authenticated gateway and limit access to the namespace. For a standard Kubernetes Ingress use the same pre-provisioned OIDC Secret as the OpenShift Route, including the HTTPS callback under `/boost-dashboard/oauth2/callback`. Supply the following values along with your normal storage and controller settings. The chart routes through the OIDC proxy. Use a controller configured to enforce HTTPS and allow the gateway only read requests to the dashboard API. Never expose the ingest path through a public gateway.
+
+```yaml
+ingress:
+  enabled: true
+  className: nginx
+  controllerNamespace: ingress-nginx
+  host: cpu.example.org
+  tlsSecret: dashboard-tls
+auth:
+  existingSecret: dashboard-oidc
+```
+
+Choose one exposure mode. `service.annotations` applies to the private dashboard Services. Restricted security settings remain enforced. `security.seccompProfile` is RuntimeDefault and `security.readOnlyRootFilesystem` is true. OpenShift retains admission-assigned identities.
+
 ## How it works
 
 ```mermaid
@@ -35,7 +75,7 @@ kubectl -n kube-startup-cpu-boost-system rollout status deployment/kube-startup-
 For a new database, install the dashboard and ingester together.
 
 ```sh
-helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 -n cpu-history --create-namespace --set controller.namespace=kube-startup-cpu-boost-system --set networkPolicy.enabled=true --wait
+helm install history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.2.0 -n cpu-history --create-namespace --set controller.namespace=kube-startup-cpu-boost-system --set networkPolicy.enabled=true --wait
 ```
 
 If a dashboard or retained volume already exists, follow the [storage migration guide](deploy/helm/kube-startup-cpu-dashboard/README.md#storage-and-migration) first. Install one release per application namespace. The default Service is private. Forward it and open [the dashboard](http://127.0.0.1:8080).
@@ -50,15 +90,15 @@ kubectl -n cpu-history port-forward svc/boost-dashboard 8080:80
 
 | Linux amd64 image | Use |
 | --- | --- |
-| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2` | Chart default. Shell-free runtime containing Node.js, native SQLite, CA certificates, time zone and ICU data, shared libraries, the Go ingester and launcher. |
-| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev` | **Development only. Never deploy this image in production.** Adds BusyBox including sh, ps and wget, plus a SQLite CLI linked to the application's patched library. |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.2.0` | Chart default. Shell-free runtime containing Node.js, native SQLite, CA certificates, time zone and ICU data, shared libraries, the Go ingester and launcher. |
+| `docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.2.0-dev` | **Development only. Never deploy this image in production.** Adds Dash (sh), procps (ps) and GNU Wget2 (wget), plus a SQLite CLI linked to the application's patched library. |
 
-Both select `dashboard` by default or accept `ingester` as the only argument. Both carry application version 0.1.2. Production has no shell, package manager, compiler or Node build toolchain. The database needs a writable volume at `/data`. The temporary directory and HOME are `/tmp`. No passwd entry is required. Run these commands to pull the images and inspect the development tools.
+Both select `dashboard` by default or accept `ingester` as the only argument. Both carry application version 0.2.0. Production has no shell, package manager, compiler or Node build toolchain. The database needs a writable volume at `/data`. The temporary directory and HOME are `/tmp`. No passwd entry is required. Run these commands to pull the images and inspect the development tools.
 
 ```sh
-docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2
-docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev
-docker run --rm --entrypoint /bin/sh docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2-dev -c 'ps && sqlite3 --version'
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.2.0
+docker pull docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.2.0-dev
+docker run --rm --entrypoint /bin/sh docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.2.0-dev -c 'ps && sqlite3 --version'
 ```
 
 ## Configuration
@@ -116,7 +156,7 @@ The dashboard captured all 182 expected events across the warm-ups and measured 
 Back up the database and verify a restore before upgrading. Preserve the namespace, backend, claim, retention policy and Secret. Follow the [upgrade instructions](deploy/helm/kube-startup-cpu-dashboard/README.md#upgrade-and-uninstall) to prepare history-values.yaml. Replace cpu-history with your existing namespace in all commands. Older releases may be in kube-startup-cpu-boost-system.
 
 ```sh
-helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.1.2 -n cpu-history --reset-values -f history-values.yaml --wait
+helm upgrade history oci://ghcr.io/krishnamanaiducloud/kube-startup-cpu-dashboard --version 0.2.0 -n cpu-history --reset-values -f history-values.yaml --wait
 helm status history -n cpu-history
 ```
 
@@ -132,6 +172,8 @@ The managed PVC is retained. Reinstall with `--set database.sqlite.existingClaim
 
 The ingester retries delivery from a bounded in-memory queue. Log rotation or an outage longer than the replay window can leave gaps. Missing controller fields can limit event correlation. SQLite supports a single writer and needs working filesystem locks. Use PostgreSQL for multiple dashboard replicas. Read [security and scan notes](SECURITY-SCAN-NOTES.md) before distribution.
 
+See the [history API](docs/explorer.md) and [changelog](CHANGELOG.md).
+
 ## Development
 
 Build the production image first. The development build inherits that local image, including its entrypoint and health check. Use a clean checkout and pass the same revision to both builds.
@@ -139,8 +181,8 @@ Build the production image first. The development build inherits that local imag
 ```sh
 REVISION=$(git rev-parse HEAD)
 IMAGE=mohankrishna999/kube-startup-cpu-dashboard
-docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -t "$IMAGE:0.1.2" .
-docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -f Dockerfile.dev -t "$IMAGE:0.1.2-dev" .
+docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -t "$IMAGE:0.2.0" .
+docker buildx build --platform linux/amd64 --load --build-arg REVISION="$REVISION" -f Dockerfile.dev -t "$IMAGE:0.2.0-dev" .
 ```
 
 

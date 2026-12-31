@@ -41,7 +41,7 @@ spec:
         runAsGroup: 65532
         {{- end }}
         seccompProfile:
-          type: RuntimeDefault
+          type: {{ $.Values.security.seccompProfile }}
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:

@@ -1,4 +1,4 @@
-{{/* Only the optional OpenShift Route reaches this OIDC proxy. The ingester
+{{/* The optional Route or Ingress reaches this OIDC proxy. The ingester
      uses the separate, private dashboard Service. */}}
 {{- define "metrics.oauthProxy" -}}
 - name: oauth2-proxy
@@ -25,7 +25,7 @@
     - --silence-ping-logging=true
   envFrom:
     - secretRef:
-        name: {{ required "route.existingSecret must name an existing OAuth2 Proxy Secret" .Values.route.existingSecret | quote }}
+        name: {{ required "route.existingSecret must name an existing OAuth2 Proxy Secret" (default .Values.route.existingSecret .Values.auth.existingSecret) | quote }}
   ports:
     - name: oauth-proxy
       containerPort: 4180

@@ -10,7 +10,7 @@
   {{- if or (not $policy.enabled) (empty $policy.ingesterEgress) }}
     {{- fail "Restricted egress requires networkPolicy.enabled and ingesterEgress rules for DNS and the Kubernetes API" }}
   {{- end }}
-  {{- if and (or (eq .Values.database.mode "postgres") .Values.route.enabled .Values.istio.enabled) (empty $policy.dashboardEgress) }}
+  {{- if and (or (eq .Values.database.mode "postgres") .Values.route.enabled .Values.istio.enabled .Values.ingress.enabled) (empty $policy.dashboardEgress) }}
     {{- fail "Provide dashboardEgress rules for DNS and selected external services" }}
   {{- end }}
 {{- else if or $policy.ingesterEgress $policy.dashboardEgress }}
@@ -19,7 +19,7 @@
 {{- if eq .Release.Name "startup-boost" }}
   {{- fail "The release name startup-boost collides with the legacy dashboard. Pick a distinct name." }}
 {{- end }}
-{{- range $key := list "DATABASE_URL" "REQUIRE_POSTGRES" "DATA_DIR" "SQLITE_TMPDIR" "RETENTION_DAYS" "PORT" "BASE_PATH" "APP_BASE_PATH" "TRUST_PROXY_HOPS" }}
+{{- range $key := list "DATABASE_URL" "REQUIRE_POSTGRES" "DATA_DIR" "SQLITE_TMPDIR" "RETENTION_DAYS" "PORT" "BASE_PATH" "APP_BASE_PATH" "TRUST_PROXY_HOPS" "DEMO_MODE" "CLUSTER_NAME" "INGESTER_HEALTH_SERVICE" "REVERT_WINDOW_SECONDS" "EVENT_AGE_SECONDS" }}
   {{- if hasKey $.Values.dashboard.env $key }}
     {{- fail (printf "%s is managed by the chart and cannot be overridden via dashboard.env" $key) }}
   {{- end }}
@@ -55,4 +55,8 @@
   {{- $deployed := lookup "apps/v1" "Deployment" $ns (printf "%s-dashboard" .Release.Name) -}}
   {{- $claims := lookup "v1" "PersistentVolumeClaim" $ns "" -}}
   {{- include "metrics.checkStorage" (dict "root" . "legacy" $legacy "legacyPG" $legacyPG "deployed" $deployed "claims" $claims.items "pods" $pods.items) -}}
+{{- end }}
+
+{{- if and .Values.ingress.enabled (or .Values.route.enabled .Values.istio.enabled) }}
+{{ fail "Choose one of ingress, route or istio" }}
 {{- end }}

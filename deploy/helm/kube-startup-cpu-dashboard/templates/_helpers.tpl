@@ -42,7 +42,7 @@ imagePullPolicy: {{ .Values.image.pullPolicy }}
 
 {{- define "metrics.securityContext" -}}
 allowPrivilegeEscalation: false
-readOnlyRootFilesystem: true
+readOnlyRootFilesystem: {{ .Values.security.readOnlyRootFilesystem }}
 capabilities:
   drop: ["ALL"]
 {{- end }}

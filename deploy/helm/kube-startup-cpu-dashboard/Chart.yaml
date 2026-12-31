@@ -1,7 +1,7 @@
 apiVersion: v2
 name: kube-startup-cpu-dashboard
-version: 0.1.2
-appVersion: "0.1.2"
+version: 0.2.0
+appVersion: "0.2.0"
 type: application
 description: Dashboard and persistent metrics history for Google kube-startup-cpu-boost events
 home: https://github.com/krishnamanaiducloud/kube-startup-cpu-dashboard
@@ -14,7 +14,7 @@ keywords: [dashboard, metrics, history, startup, cpu, boost, kubernetes]
 annotations:
   artifacthub.io/changes: |
     - kind: added
-      description: Publish the Cosign signing key and require digest verification for release images and charts.
+      description: Explore paired events, CPU-seconds, workloads, data quality and isolated sample history with accessible light and dark themes.
   artifacthub.io/signKey: |
     fingerprint: 58B25BCD190E2D6905DCCA4B012EAB6F4B8903FFEE044FB5266FBDC5296379D1
     url: https://raw.githubusercontent.com/krishnamanaiducloud/kube-startup-cpu-dashboard/main/cosign.pub
@@ -22,5 +22,5 @@ annotations:
   artifacthub.io/category: monitoring-logging
   artifacthub.io/images: |
     - name: kube-startup-cpu-dashboard
-      image: docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.1.2
+      image: docker.io/mohankrishna999/kube-startup-cpu-dashboard:0.2.0
       platforms: [linux/amd64]

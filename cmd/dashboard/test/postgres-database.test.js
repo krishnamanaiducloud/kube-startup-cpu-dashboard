@@ -84,7 +84,7 @@ test("PostgreSQL insert uses partial-index ON CONFLICT DO NOTHING", async () => 
     /ON CONFLICT \(event_uid\) WHERE event_uid IS NOT NULL DO NOTHING/
   );
   assert.match(pool.calls[0].sql, /\$21/);
-  assert.equal(pool.calls[0].params.length, 21);
+  assert.equal(pool.calls[0].params.length, 22);
 });
 
 test("PostgreSQL migrations are serialized by a transaction advisory lock", async () => {

@@ -124,7 +124,7 @@ app.use((req, res, next) => {
       message: "http_request",
       requestId: req.id,
       method: req.method,
-      path: req.originalUrl.split("?")[0],
+      path: req.route?.path || "unmatched",
       status: res.statusCode,
       durationMs: Number(durationMs.toFixed(2))
     }));
@@ -251,7 +251,7 @@ function toMillis(cpuStr) {
 
 function csvCell(value) {
   let text = value === undefined || value === null ? "" : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) {
+  if (/^(?:\s*[=+\-@]|[\t\r\n])/.test(text)) {
     text = `'${text}`;
   }
   return `"${text.replace(/"/g, '""')}"`;
@@ -321,7 +321,7 @@ function buildEventFilter(query = {}) {
 
 function sendApiError(req, res, error, fallback) {
   const status = error.statusCode || 500;
-  if (status >= 500) console.error(`${fallback}:`, error);
+  if (status >= 500) console.error(fallback,req.id,error.code||"db");
   return res.status(status).json({
     error: status >= 500 ? fallback : error.message,
     requestId: req.id
@@ -346,7 +346,7 @@ router.get("/health/ready", async (req, res) => {
     }
     return res.json({ ok: true });
   } catch (error) {
-    console.error("DB readiness error:", error);
+    console.error("DB readiness error",req.id);
     return res.status(503).json({ ok: false, error: "Database not ready" });
   }
 });
@@ -380,21 +380,22 @@ async function ingestBoostEvent(req, res) {
     return res.status(400).json({ error: "Invalid timestamp" });
   }
 
+  const inferred = eventType==="revert" && !(cpuRequestsBefore && cpuRequestsAfter && cpuLimitsBefore && cpuLimitsAfter);
   try {
     if (eventType === "revert") {
       const increase = await db.get(
-        `SELECT cpu_requests_before, cpu_limits_before,
+        `SELECT event_type, cpu_requests_before, cpu_limits_before,
                 cpu_requests_after, cpu_limits_after,
                 source, pod_uid, node_name, owner_kind, owner_name,
                 pod_phase, image, boost_timestamp
            FROM boosts
           WHERE namespace = ? AND pod = ? AND container = ?
-            AND event_type = 'increase' AND timestamp <= ?
+            AND boost_name = ? AND timestamp <= ?
           ORDER BY timestamp DESC, id DESC
           LIMIT 1`,
-        [namespace, pod, container, ts.toISOString()]
+        [namespace, pod, container, boostName, ts.toISOString()]
       );
-      if (increase) {
+      if (increase?.event_type==="increase" && (!event.podUid || !increase.pod_uid || event.podUid===increase.pod_uid)) {
         cpuRequestsBefore ||= increase.cpu_requests_after;
         cpuLimitsBefore ||= increase.cpu_limits_after;
         cpuRequestsAfter ||= increase.cpu_requests_before;
@@ -431,102 +432,21 @@ async function ingestBoostEvent(req, res) {
       event.reason || null,
       JSON.stringify(req.body || {}),
       ts.toISOString()
-    ]);
+    ],inferred);
+    if(!result.changes) telemetry.duplicates++;
     return res.json({
       ok: true,
       id: result.lastID,
       inserted: result.changes > 0
     });
   } catch (error) {
-    console.error("DB insert error:", error);
+    telemetry.writeErrors++; console.error("DB insert error",req.id);
     return res.status(500).json({ error: "DB insert failed" });
   }
 }
 router.post("/api/boost-events", ingestLimiter, ingestBoostEvent);
-
-// ==== API: list events (with filters, search, time range) ====
-router.get("/api/boosts", readLimiter, async (req, res) => {
-  try {
-    const { where, params } = buildEventFilter(req.query);
-    const limit = Math.max(
-      1,
-      boundedInteger(req.query.limit, DEFAULT_API_ROWS, MAX_API_ROWS)
-    );
-    const offset = boundedInteger(req.query.offset, 0, 1000000);
-    const sql = `
-    SELECT
-      id,
-      event_uid,
-      boost_name,
-      namespace,
-      pod,
-      container,
-      event_type,
-      cpu_requests_before,
-      cpu_limits_before,
-      cpu_requests_after,
-      cpu_limits_after,
-      source,
-      pod_uid,
-      node_name,
-      owner_kind,
-      owner_name,
-      pod_phase,
-      image,
-      boost_timestamp,
-      reason,
-      timestamp
-    FROM boosts
-    ${where}
-    ORDER BY timestamp DESC
-    LIMIT ? OFFSET ?
-  `;
-    const [rows, countRow] = await Promise.all([
-      db.all(sql, [...params, limit, offset]),
-      db.get(`SELECT COUNT(*) AS total FROM boosts ${where}`, params)
-    ]);
-    const total = Number(countRow?.total || 0);
-    res.setHeader("X-Total-Count", String(total));
-    res.setHeader("X-Page-Limit", String(limit));
-    res.setHeader("X-Page-Offset", String(offset));
-    if (String(req.query.includeTotal).toLowerCase() === "true") {
-      return res.json({ items: rows, total, limit, offset });
-    }
-    return res.json(rows);
-  } catch (error) {
-    return sendApiError(req, res, error, "DB select failed");
-  }
-});
-
-// ==== API: summary stats ====
-router.get("/api/stats/summary", readLimiter, async (req, res) => {
-  try {
-    const { where, params } = buildEventFilter(req.query);
-  const sql = `
-    SELECT
-      COUNT(*) AS total_events,
-      COUNT(DISTINCT boost_name) AS unique_boosts,
-      COUNT(DISTINCT pod) AS unique_pods,
-      COALESCE(SUM(CASE WHEN event_type = 'increase' THEN 1 ELSE 0 END), 0) AS increase_events,
-      COALESCE(SUM(CASE WHEN event_type = 'revert' THEN 1 ELSE 0 END), 0) AS revert_events,
-      MAX(timestamp) AS latest_event
-    FROM boosts
-    ${where}
-  `;
-
-    const row = await db.get(sql, params);
-    return res.json(row || {
-      total_events: 0,
-      unique_boosts: 0,
-      unique_pods: 0,
-      increase_events: 0,
-      revert_events: 0,
-      latest_event: null
-    });
-  } catch (error) {
-    return sendApiError(req, res, error, "DB summary failed");
-  }
-});
+const telemetry={duplicates:0,writeErrors:0};
+require("./db/explorer").install({router, readLimiter, database:()=>db, telemetry, csvCell, sendApiError, parseRange, maxExport:MAX_EXPORT_ROWS, maxRows:MAX_API_ROWS, defaultRows:DEFAULT_API_ROWS});
 
 router.get("/api/meta/namespaces", readLimiter, async (req, res) => {
   try {
@@ -535,128 +455,12 @@ router.get("/api/meta/namespaces", readLimiter, async (req, res) => {
     );
     return res.json(rows.map((row) => row.namespace));
   } catch (error) {
-    console.error("DB namespaces error:", error);
+    console.error("DB namespaces error",req.id);
     return res.status(500).json({ error: "DB namespaces failed" });
   }
 });
 
 // ==== API: export ====
-router.get("/api/boosts/export", readLimiter, async (req, res) => {
-  const { format = "csv" } = req.query;
-  let filter;
-  try {
-    filter = buildEventFilter(req.query);
-  } catch (error) {
-    return sendApiError(req, res, error, "DB export failed");
-  }
-  const { where, params } = filter;
-
-  const sql = `
-    SELECT
-      event_uid,
-      boost_name,
-      namespace,
-      pod,
-      container,
-      event_type,
-      cpu_requests_before,
-      cpu_limits_before,
-      cpu_requests_after,
-      cpu_limits_after,
-      source,
-      pod_uid,
-      node_name,
-      owner_kind,
-      owner_name,
-      pod_phase,
-      image,
-      boost_timestamp,
-      reason,
-      timestamp
-    FROM boosts
-    ${where}
-    ORDER BY timestamp DESC
-    LIMIT ?
-  `;
-  params.push(MAX_EXPORT_ROWS);
-
-  let rows;
-  try {
-    rows = await db.all(sql, params);
-  } catch (error) {
-    console.error("DB export error:", error);
-    return res.status(500).json({ error: "DB export failed" });
-  }
-
-  if (format === "json") {
-    res.setHeader("Content-Type", "application/json");
-    res.setHeader("X-Export-Row-Limit", String(MAX_EXPORT_ROWS));
-    return res.send(JSON.stringify(rows, null, 2));
-  }
-
-  // CSV
-  res.setHeader("Content-Type", "text/csv");
-  res.setHeader(
-    "Content-Disposition",
-    "attachment; filename=boosts-export.csv"
-  );
-  res.setHeader("X-Export-Row-Limit", String(MAX_EXPORT_ROWS));
-
-  const header = [
-      "event_uid",
-      "boost_name",
-      "namespace",
-      "pod",
-      "container",
-      "event_type",
-      "cpu_requests_before",
-      "cpu_limits_before",
-      "cpu_requests_after",
-      "cpu_limits_after",
-      "source",
-      "pod_uid",
-      "node_name",
-      "owner_kind",
-      "owner_name",
-      "pod_phase",
-      "image",
-      "boost_timestamp",
-      "reason",
-      "timestamp"
-  ];
-
-  const lines = [header.join(",")];
-  for (const r of rows) {
-    lines.push(
-        [
-          r.event_uid || "",
-          r.boost_name,
-          r.namespace,
-          r.pod,
-          r.container,
-          r.event_type,
-          r.cpu_requests_before || "",
-          r.cpu_limits_before || "",
-          r.cpu_requests_after || "",
-          r.cpu_limits_after || "",
-          r.source || "",
-          r.pod_uid || "",
-          r.node_name || "",
-          r.owner_kind || "",
-          r.owner_name || "",
-          r.pod_phase || "",
-          r.image || "",
-          r.boost_timestamp || "",
-          r.reason || "",
-          r.timestamp
-        ]
-          .map(csvCell)
-          .join(",")
-    );
-  }
-  return res.send(lines.join("\n"));
-});
-
 router.get("/", (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.type("html").send(renderIndex());
@@ -690,7 +494,7 @@ app.use((req, res) => {
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
-  console.error("Unhandled HTTP error:", error);
+  console.error("Unhandled HTTP error",req.id);
   return res.status(500).json({ error: "Internal server error", requestId: req.id });
 });
 

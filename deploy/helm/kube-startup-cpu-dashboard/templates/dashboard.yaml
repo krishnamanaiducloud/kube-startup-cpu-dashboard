@@ -45,7 +45,7 @@ spec:
       securityContext:
         runAsNonRoot: true
         seccompProfile:
-          type: RuntimeDefault
+          type: {{ $.Values.security.seccompProfile }}
         {{- if ne .Values.platform "openshift" }}
         {{- $id := "65532" }}
         {{- if $sqlite }}
@@ -93,6 +93,18 @@ spec:
           {{- include "metrics.image" . | nindent 10 }}
           args: ["dashboard"]
           env:
+            - name: DEMO_MODE
+              value: {{ .Values.experience.demo | quote }}
+            - name: CLUSTER_NAME
+              value: {{ .Values.experience.clusterName | quote }}
+            - name: REVERT_WINDOW_SECONDS
+              value: {{ .Values.experience.revertWindowSeconds | quote }}
+            - name: EVENT_AGE_SECONDS
+              value: {{ .Values.experience.staleSeconds | quote }}
+            {{- if .Values.experience.sourceHealth }}
+            - name: INGESTER_HEALTH_SERVICE
+              value: {{ printf "%s-ingester-health" .Release.Name | quote }}
+            {{- end }}
             - name: PORT
               value: "8080"
             - name: RETENTION_DAYS
@@ -111,7 +123,7 @@ spec:
                   name: {{ $db.postgres.existingSecret | quote }}
                   key: DATABASE_URL
             {{- end }}
-            {{- if or .Values.route.enabled .Values.istio.enabled }}
+            {{- if or (or .Values.route.enabled .Values.ingress.enabled) .Values.istio.enabled }}
             - name: BASE_PATH
               value: /boost-dashboard
             - name: TRUST_PROXY_HOPS
@@ -147,7 +159,7 @@ spec:
             {{- end }}
             - name: tmp
               mountPath: /tmp
-        {{- if .Values.route.enabled }}
+        {{- if (or .Values.route.enabled .Values.ingress.enabled) }}
         {{- include "metrics.oauthProxy" . | nindent 8 }}
         {{- end }}
       volumes:

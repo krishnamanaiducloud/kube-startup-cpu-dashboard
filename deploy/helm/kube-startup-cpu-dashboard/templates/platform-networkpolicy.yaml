@@ -1,9 +1,9 @@
 {{- $policy := .Values.networkPolicy -}}
-{{- if or $policy.enabled .Values.route.enabled .Values.istio.enabled }}
+{{- if or $policy.enabled (or .Values.route.enabled .Values.ingress.enabled) .Values.istio.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ if .Values.route.enabled }}startup-boost-dashboard-ingress{{ else if .Values.istio.enabled }}startup-boost-dashboard-istio-ingress{{ else }}{{ .Release.Name }}-dashboard{{ end }}
+  name: {{ if (or .Values.route.enabled .Values.ingress.enabled) }}startup-boost-dashboard-ingress{{ else if .Values.istio.enabled }}startup-boost-dashboard-istio-ingress{{ else }}{{ .Release.Name }}-dashboard{{ end }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "metrics.labels" . | nindent 4 }}
@@ -29,18 +29,18 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
-    {{- if or .Values.route.enabled .Values.istio.enabled }}
+    {{- if or (or .Values.route.enabled .Values.ingress.enabled) .Values.istio.enabled }}
     - from:
         - namespaceSelector:
             matchLabels:
-              {{- if .Values.route.enabled }}
-              kubernetes.io/metadata.name: openshift-ingress
+              {{- if (or .Values.route.enabled .Values.ingress.enabled) }}
+              kubernetes.io/metadata.name: {{ if .Values.ingress.enabled }}{{ required "ingress.controllerNamespace is required" .Values.ingress.controllerNamespace | quote }}{{ else }}openshift-ingress{{ end }}
               {{- else }}
               kubernetes.io/metadata.name: {{ required "istio.ingressNamespace is required" .Values.istio.ingressNamespace | quote }}
               {{- end }}
       ports:
         - protocol: TCP
-          port: {{ ternary 4180 8080 .Values.route.enabled }}
+          port: {{ ternary 4180 8080 (or .Values.route.enabled .Values.ingress.enabled) }}
     {{- end }}
   {{- if $policy.restrictEgress }}
   egress: {{ toJson $policy.dashboardEgress }}
@@ -64,7 +64,17 @@ spec:
     {{- if $policy.restrictEgress }}
     - Egress
     {{- end }}
+  {{- if .Values.experience.sourceHealth }}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "metrics.dashboardSelector" . | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8080}
+  {{- else }}
   ingress: []
+  {{- end }}
   {{- if $policy.restrictEgress }}
   egress:
     - to:

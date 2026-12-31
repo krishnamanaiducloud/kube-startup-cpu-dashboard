@@ -9,6 +9,9 @@ kind: Service
 metadata:
   name: {{ $name }}
   namespace: {{ $.Release.Namespace }}
+  {{- with $.Values.service.annotations }}
+  annotations: {{ toJson . }}
+  {{- end }}
   labels:
     {{- include "metrics.labels" $ | nindent 4 }}
     {{- include "metrics.dashboardSelector" $ | nindent 4 }}

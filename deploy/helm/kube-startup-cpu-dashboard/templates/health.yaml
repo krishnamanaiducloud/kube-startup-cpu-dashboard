@@ -1,0 +1,17 @@
+{{- if .Values.experience.sourceHealth }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-ingester-health
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "metrics.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "metrics.ingesterSelector" . | nindent 4 }}
+  ports:
+    - name: health
+      port: 8080
+      targetPort: health
+{{- end }}

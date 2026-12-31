@@ -1,9 +1,17 @@
 # Security scan notes
 
-Reviewed on 2026-12-29 for the Linux amd64 release build of
+Updated on 2026-12-31 for the Linux amd64 release build of
 `kube-startup-cpu-dashboard`. These assessments apply to the artifacts and
 settings below. All findings remain visible in the scanner output. No
 ignore rules, severity overrides or allowlists were added.
+
+## 0.2.0 runtime review
+
+The [OpenSSL advisory](https://openssl-library.org/news/secadv/20261222.txt) covers CVE-2026-120664. The stock Alpine libcrypto3 and libssl3 packages in the original donor were 3.5.10-r0. Both images now use 3.5.10_p1-r0 built from the checksum-pinned upstream source with the [3.5 branch fix](https://github.com/openssl/openssl/commit/7b8b76968ed09e0d9b9e4a920f269c4b639953f9) applied with zero fuzz. The two patched shared libraries use the original package identities and carry a distinct downstream revision. The patch is shipped at `/usr/share/doc/openssl/CVE-2026-120664.patch`. Grype can still match both by upstream version. Record those findings separately as fixed by backport. Never disable them.
+
+BusyBox httpd and wget (CVE-2026-157324 and CVE-2026-157325) were removed from the runtime package closure. A development candidate using GNU Wget 1.25.0 raised CVE-2026-58469 through CVE-2026-58472. Development now uses Wget2, Dash and procps. The production runtime remains shell-free. The installer package inventory includes the donor shell required by install scripts. Verify file absence separately. The development tag is for local diagnostics only.
+
+The chart uses the existing publisher repository on Docker Hub. Keep KSV-0125 visible for both Deployments and verify the Cosign signatures with the pinned key. The Ada mismatch described below also applies to 0.2.0. Re-evaluate each advisory on upgrades.
 
 ## Running multiple Kind clusters in WSL
 

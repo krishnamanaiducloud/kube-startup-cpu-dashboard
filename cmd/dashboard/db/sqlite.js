@@ -71,7 +71,8 @@ const SQLITE_MIGRATIONS = [
           "ON boosts(event_uid) WHERE event_uid IS NOT NULL"
       );
     }
-  }
+  },
+  {version: 2,async up(database){for(const sql of ["ALTER TABLE boosts ADD COLUMN received_at TEXT", "ALTER TABLE boosts ADD COLUMN inferred INTEGER", "CREATE INDEX IF NOT EXISTS idx_boosts_namespace ON boosts(namespace, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_owner_name ON boosts(owner_name, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_pod ON boosts(pod, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_container ON boosts(container, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_event_type ON boosts(event_type, timestamp)"])await database.run(sql)}}
 ];
 
 class SQLiteDatabase {
@@ -191,8 +192,8 @@ class SQLiteDatabase {
     return Boolean(row && Number(row.table_count) === 1);
   }
 
-  insertEvent(values) {
-    return this.run(SQLITE_INSERT_EVENT_SQL, values);
+  insertEvent(values, inferred = false) {
+    return this.run(SQLITE_INSERT_EVENT_SQL, [...values,Number(inferred)]);
   }
 
   async runRetention(cutoff) {

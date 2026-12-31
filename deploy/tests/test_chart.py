@@ -52,6 +52,26 @@ def environment(workload):
 
 
 class ChartTests(unittest.TestCase):
+    def test_demo_and_source_health_are_explicit(self):
+        for flag in ("true","false"):
+            docs = render("--set", f"experience.demo={flag},experience.sourceHealth={flag}")
+            env = {item["name"]: item.get("value") for item in pod(workloads(docs)["dashboard"])["containers"][0]["env"]}
+            self.assertEqual(env["DEMO_MODE"], flag)
+            self.assertEqual("INGESTER_HEALTH_SERVICE" in env, flag == "true")
+            self.assertEqual("history-ingester-health" in resources(docs, "Service"), flag == "true")
+
+    def test_ingress_uses_only_oidc_with_tls(self):
+        docs = render("--set", "ingress.enabled=true,ingress.className=nginx,ingress.controllerNamespace=edge,ingress.host=cpu.example.org,ingress.tlsSecret=cert,auth.existingSecret=oidc")
+        spec = resources(docs, "Ingress")["history-dashboard"]["spec"]
+        self.assertEqual(spec["tls"][0]["secretName"], "cert")
+        path = spec["rules"][0]["http"]["paths"][0]
+        self.assertEqual(path["backend"]["service"]["name"], "boost-dashboard-route")
+        self.assertEqual(path["path"], "/boost-dashboard")
+        self.assertEqual(pod(workloads(docs)["dashboard"])["containers"][1]["envFrom"][0]["secretRef"]["name"], "oidc")
+        render("--set", "ingress.enabled=true", reject=True)
+        render("--set", "experience.revertWindowSeconds=0", reject=True)
+        render("--set", "security.readOnlyRootFilesystem=false", reject=True)
+
     def test_portable_profiles(self):
         for profile in ("kubernetes", "rancher", "kind", "openshift"):
             with self.subTest(profile=profile):
@@ -195,7 +215,7 @@ class ChartTests(unittest.TestCase):
             apps = workloads(docs)
             policies = resources(docs, "NetworkPolicy")
             self.assertEqual(len(policies), 2)
-            self.assertEqual(policies["history-ingester"]["spec"]["ingress"], [])
+            self.assertEqual(policies["history-ingester"]["spec"]["ingress"], [{"from": [{"podSelector": apps["dashboard"]["selector"]}], "ports": [{"port": 8080, "protocol": "TCP"}]}])
             db = next(o["spec"] for n, o in policies.items() if n != "history-ingester")
             self.assertEqual(db["podSelector"], apps["dashboard"]["selector"])
             self.assertEqual(db["ingress"][0]["from"], [{"podSelector": apps["ingester"]["selector"]}])

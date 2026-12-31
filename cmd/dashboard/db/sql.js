@@ -25,13 +25,13 @@ const EVENT_COLUMNS = [
 const EVENT_PLACEHOLDERS = EVENT_COLUMNS.map(() => "?").join(", ");
 
 const SQLITE_INSERT_EVENT_SQL = `
-  INSERT OR IGNORE INTO boosts (${EVENT_COLUMNS.join(", ")})
-  VALUES (${EVENT_PLACEHOLDERS})
+  INSERT OR IGNORE INTO boosts (${EVENT_COLUMNS.join(", ")}, received_at, inferred)
+  VALUES (${EVENT_PLACEHOLDERS}, CURRENT_TIMESTAMP, ?)
 `;
 
 const POSTGRES_INSERT_EVENT_SQL = `
-  INSERT INTO boosts (${EVENT_COLUMNS.join(", ")})
-  VALUES (${EVENT_PLACEHOLDERS})
+  INSERT INTO boosts (${EVENT_COLUMNS.join(", ")}, received_at, inferred)
+  VALUES (${EVENT_PLACEHOLDERS}, CURRENT_TIMESTAMP, ?)
   ON CONFLICT (event_uid) WHERE event_uid IS NOT NULL DO NOTHING
   RETURNING id
 `;

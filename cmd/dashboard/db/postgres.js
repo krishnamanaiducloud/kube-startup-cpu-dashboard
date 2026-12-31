@@ -47,7 +47,8 @@ const POSTGRES_MIGRATIONS = [
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_boosts_event_uid
        ON boosts(event_uid) WHERE event_uid IS NOT NULL`
     ]
-  }
+  },
+  {version:2,statements:["ALTER TABLE boosts ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ", "ALTER TABLE boosts ADD COLUMN IF NOT EXISTS inferred INTEGER", "CREATE INDEX IF NOT EXISTS idx_boosts_namespace ON boosts(namespace, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_owner_name ON boosts(owner_name, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_pod ON boosts(pod, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_container ON boosts(container, timestamp)", "CREATE INDEX IF NOT EXISTS idx_boosts_event_type ON boosts(event_type, timestamp)"]}
 ];
 
 function toPostgresPlaceholders(sql) {
@@ -202,8 +203,8 @@ class PostgresDatabase {
     return Boolean(row && row.ready);
   }
 
-  insertEvent(values) {
-    return this.run(POSTGRES_INSERT_EVENT_SQL, values);
+  insertEvent(values, inferred = false) {
+    return this.run(POSTGRES_INSERT_EVENT_SQL, [...values,Number(inferred)]);
   }
 
   async runRetention(cutoff) {

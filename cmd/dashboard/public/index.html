@@ -1,215 +1,35 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="app-base-path" content="__APP_BASE_PATH__" />
-  <meta name="app-refresh-interval" content="__APP_REFRESH_INTERVAL_MS__" />
-  <title>Kube Startup CPU Dashboard</title>
-  <link rel="icon" type="image/png" sizes="32x32" href="__APP_BASE_HREF__favicon_32x32.png" />
-  <link rel="icon" type="image/png" sizes="64x64" href="__APP_BASE_HREF__favicon_64x64.png" />
-  <link rel="stylesheet" href="__APP_BASE_HREF__styles.css" />
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="app-base-path" content="__APP_BASE_PATH__"><meta name="app-refresh-interval" content="__APP_REFRESH_INTERVAL_MS__">
+<title>Kube Startup CPU Dashboard</title>
+<link rel="icon" href="__APP_BASE_HREF__favicon_32x32.png">
+<link rel="stylesheet" href="__APP_BASE_HREF__styles.css">
+<script defer src="__APP_BASE_HREF__app.js"></script>
 </head>
 <body>
-  <div class="loadbar" id="loadbar" role="progressbar" aria-label="Loading data" hidden><span></span></div>
-  <a class="skip-link" href="#mainContent">Skip to dashboard content</a>
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="Dashboard navigation">
-      <div class="brand">
-        <div class="brand-mark">KC</div>
-        <div>
-          <div class="brand-title">Kube Startup CPU Dashboard</div>
-          <div class="brand-subtitle">Kubernetes telemetry</div>
-        </div>
-      </div>
-
-      <nav class="nav-list" aria-label="Dashboard sections">
-        <a class="nav-item active" href="#overview" aria-current="location">Overview</a>
-        <a class="nav-item" href="#events">Events</a>
-        <a class="nav-item" href="#export">Export</a>
-      </nav>
-
-      <div class="source-card">
-        <span class="status-dot"></span>
-        <div>
-          <strong>Source of truth</strong>
-          <span>kube-startup-cpu-boost controller events</span>
-        </div>
-      </div>
-    </aside>
-
-    <main class="main" id="mainContent" tabindex="-1">
-      <section class="topbar" id="export" aria-labelledby="pageTitle">
-        <div>
-          <p class="eyebrow">Operational dashboard</p>
-          <h1 id="pageTitle">CPU boost activity</h1>
-        </div>
-        <div class="topbar-actions">
-          <button class="button ghost" id="refresh">Refresh</button>
-          <button class="button" id="exportCsv">Export CSV</button>
-          <button class="button primary" id="exportJson">Export JSON</button>
-        </div>
-      </section>
-
-      <div class="status-banner" id="loadStatus" role="status" aria-live="polite">
-        Loading dashboard data…
-      </div>
-
-      <form class="filters" id="filters" aria-label="Event filters">
-        <label>
-          <span>Time range</span>
-          <select id="range">
-            <option value="5m">Last 5 minutes</option>
-            <option value="15m">Last 15 minutes</option>
-            <option value="1h" selected>Last 1 hour</option>
-            <option value="3h">Last 3 hours</option>
-            <option value="24h">Last 24 hours</option>
-            <option value="3d">Last 3 days</option>
-            <option value="7d">Last 7 days</option>
-            <option value="30d">Last 30 days</option>
-            <option value="90d">Last 90 days</option>
-            <option value="1y">Last 1 year</option>
-            <option value="all">All events</option>
-          </select>
-        </label>
-        <label>
-          <span>Namespace</span>
-          <input id="namespace" list="namespaceList" placeholder="All namespaces" />
-          <datalist id="namespaceList"></datalist>
-        </label>
-        <label class="wide">
-          <span>Search</span>
-          <input id="search" placeholder="Boost, pod, container, owner, image, reason" />
-        </label>
-        <label>
-          <span>From</span>
-          <input id="from" type="datetime-local" />
-        </label>
-        <label>
-          <span>To</span>
-          <input id="to" type="datetime-local" />
-        </label>
-        <div class="filter-actions">
-          <button class="button primary" id="applyFilters" type="submit">Apply filters</button>
-          <button class="button ghost" id="clearFilters" type="button">Clear filters</button>
-        </div>
-      </form>
-
-      <section class="metrics-grid" id="overview" aria-label="Summary">
-        <article class="metric-card metric-total">
-          <span>Total events</span>
-          <strong id="statTotalEvents">0</strong>
-        </article>
-        <article class="metric-card metric-increase">
-          <span>Boost increases</span>
-          <strong id="statIncreases">0</strong>
-        </article>
-        <article class="metric-card metric-revert">
-          <span>Reverts</span>
-          <strong id="statReverts">0</strong>
-        </article>
-        <article class="metric-card metric-pods">
-          <span>Unique pods</span>
-          <strong id="statUniquePods">0</strong>
-        </article>
-      </section>
-
-      <section class="content-grid">
-        <article class="panel chart-panel">
-          <div class="panel-header">
-            <div>
-              <h2>Event timeline</h2>
-              <p id="lastUpdated">Waiting for data</p>
-            </div>
-            <span class="badge" id="statUniqueBoosts">0 boosts</span>
-          </div>
-          <div class="chart-frame">
-            <canvas id="timeline" aria-hidden="true"></canvas>
-          </div>
-          <div class="chart-legend" aria-hidden="true">
-            <span><i class="legend-dot increase"></i>Increase</span>
-            <span><i class="legend-dot revert"></i>Revert</span>
-          </div>
-          <details class="chart-data">
-            <summary>View timeline as an accessible table</summary>
-            <p>The timeline summarizes events loaded on the current table page.</p>
-            <button class="button ghost" id="clearChartFilter" type="button" hidden>
-              Show all events on this page
-            </button>
-            <div class="table-wrap compact" tabindex="0" role="region" aria-label="Scrollable timeline event totals">
-              <table>
-                <caption class="visually-hidden">Increase and revert events by timeline interval</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Interval</th>
-                    <th scope="col">Increases</th>
-                    <th scope="col">Reverts</th>
-                  </tr>
-                </thead>
-                <tbody id="timelineDataBody"></tbody>
-              </table>
-            </div>
-          </details>
-        </article>
-
-        <article class="panel insight-panel">
-          <div class="panel-header">
-            <div>
-              <h2>Current signal</h2>
-              <p>Latest controller observations</p>
-            </div>
-          </div>
-          <div id="insights" class="insight-list"></div>
-        </article>
-      </section>
-
-      <section class="panel table-panel" id="events">
-        <div class="panel-header">
-          <div>
-            <h2>Boost events</h2>
-            <p>Increase and revert records from the controller</p>
-          </div>
-          <span class="badge" id="rowCount">0 rows</span>
-        </div>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Scrollable CPU boost event records">
-          <table>
-            <caption class="visually-hidden">CPU boost event records matching the selected filters</caption>
-            <thead>
-              <tr>
-                <th scope="col">Time</th>
-                <th scope="col">Namespace</th>
-                <th scope="col">Boost</th>
-                <th scope="col">Pod</th>
-                <th scope="col">Container</th>
-                <th scope="col">Workload</th>
-                <th scope="col">Type</th>
-                <th scope="col">CPU before</th>
-                <th scope="col">CPU after</th>
-                <th scope="col">Image</th>
-                <th scope="col">Reason</th>
-              </tr>
-            </thead>
-            <tbody id="eventsBody"></tbody>
-          </table>
-        </div>
-        <div class="pagination" aria-label="Event table pagination">
-          <label>
-            <span>Rows per page</span>
-            <select id="pageSize">
-              <option value="25">25</option>
-              <option value="50">50</option>
-              <option value="100" selected>100</option>
-              <option value="200">200</option>
-            </select>
-          </label>
-          <button class="button ghost" id="previousPage" type="button">Previous</button>
-          <span id="pageStatus" role="status" aria-live="polite">Page 1</span>
-          <button class="button ghost" id="nextPage" type="button">Next</button>
-        </div>
-      </section>
-    </main>
-  </div>
-
-  <script src="__APP_BASE_HREF__app.js" defer></script>
-</body>
-</html>
+<a class="skip-link" href="#main">Skip to dashboard</a>
+<aside><div class="brand"><svg aria-hidden="true" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#62e6bf"/><path d="M10 27V17m10 10V9m10 18V14" stroke="#10263c" stroke-width="5" stroke-linecap="round"/></svg><b>Kube Startup<br>CPU Dashboard</b></div>
+<nav aria-label="Workspace"></nav>
+<div class="foot"><strong>Measurement only</strong><p>Google’s kube-startup-cpu-boost applies CPU changes. This dashboard preserves their history.</p><span>v0.2.0 · Apache-2.0</span></div></aside>
+<main id="main" tabindex="-1">
+<header><div><div id="cluster" class="eyebrow">Kube Startup CPU Dashboard</div><h1 tabindex="-1">Overview</h1></div>
+<div class="tools"><button id="sample" hidden></button><button id="refresh">Refresh</button><button id="theme">Dark mode</button></div></header>
+<div id="notice" role="alert" hidden></div>
+<div id="loadStatus" role="status" aria-live="polite">Loading history…</div>
+<form id="filters">
+<div class="tools"><label class="grow"><span class="visually-hidden">Search history</span><input name="search" type="search" placeholder="Search pods, containers, owners…" maxlength="200"></label>
+<label><span class="visually-hidden">Namespace</span><input name="namespace" placeholder="All namespaces" list="namespaces"><datalist id="namespaces"></datalist></label>
+<label><span class="visually-hidden">Event type</span><select name="event_type"><option value="">All events</option><option value="increase">Increases</option><option value="revert">Reverts</option></select></label>
+<button type="button" id="more" aria-expanded="false" aria-controls="advanced">More filters</button><button class="primary" id="applyFilters" type="submit">Apply filters</button></div>
+<div id="advanced" hidden></div><div class="tools" id="chips"></div>
+</form>
+<section id="content" aria-label="Results"></section>
+<template id="table"><div class="scroll" tabindex="0" role="region" aria-label="Scrollable results"><table><caption class="visually-hidden"></caption><thead></thead><tbody></tbody></table></div></template>
+<template id="chartTable"><details><summary>View timeline data</summary><div class="scroll" tabindex="0" role="region" aria-label="Timeline table"><table><caption class="visually-hidden">UTC event counts by bucket</caption><thead><tr><th>Start (UTC)</th><th>Group</th><th>Events</th></tr></thead><tbody id="timelineDataBody"></tbody></table></div></details></template>
+<template id="pager"><div class="tools pager"><button id="previousPage">Previous</button><span></span><button id="nextPage">Next</button></div></template>
+</main>
+<dialog aria-labelledby="detailName"><form method="dialog"><button>Close</button></form><div id="details"></div></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>
